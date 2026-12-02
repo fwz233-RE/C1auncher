@@ -27,14 +27,9 @@ func acquireAudioLock(path string) (audioLock, error) {
 }
 
 func (l *audioLockFile) Close() error {
-	// The service has released the gadget before closing this lock. Remove the
-	// pathname while this descriptor is still locked, then unlock it; a new
-	// instance can create the pathname only after the old instance is cleaned up.
-	removeErr := os.Remove(l.path)
-	if removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-		removeErr = errors.Join(errors.New("remove lock file"), removeErr)
-	}
+	// Keep the lockfile pathname in place on tmpfs so two instances never race
+	// across different inodes after an unlink-before-unlock window.
 	unlockErr := unix.Flock(int(l.file.Fd()), unix.LOCK_UN)
 	closeErr := l.file.Close()
-	return errors.Join(removeErr, unlockErr, closeErr)
+	return errors.Join(unlockErr, closeErr)
 }

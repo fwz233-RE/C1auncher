@@ -108,13 +108,15 @@ func run() (err error) {
 		}
 		ready = true
 		state.errorMessage = ""
-		log.Printf("audio service started: physical=%s gadget=%s", service.physicalCard, service.gadgetCard)
+		physicalCard, gadgetCard := service.cardNames()
+		log.Printf("audio service started: physical=%s gadget=%s", physicalCard, gadgetCard)
 	}
 	refresh := func() error {
 		state.usbConnected = ready && service.usbConnected()
 		displayError := state.errorMessage
 		if ready {
 			state.speakerOn, state.microphoneOn = service.enabledStates()
+			state.speakerMuted, state.microphoneMuted = service.mutedStates()
 			if volume, volumeErr := service.speakerVolumePercent(); volumeErr == nil {
 				state.speakerVolume = volume
 			}
@@ -183,7 +185,7 @@ func run() (err error) {
 					state.errorMessage = ""
 				}
 			case "R":
-				if !ready {
+				if !ready && startDone == nil {
 					service = newAudioService()
 					start()
 				}

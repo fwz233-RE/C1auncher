@@ -28,6 +28,9 @@ func TestBridgeChild(t *testing.T) {
 		os.Exit(0)
 	case "fail":
 		os.Exit(2)
+	case "sink":
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
 	case "reconnect":
 		role := os.Getenv("C1_USB_AUDIO_BRIDGE_ROLE")
 		marker := os.Getenv("C1_USB_AUDIO_BRIDGE_MARKER")
@@ -254,6 +257,184 @@ func TestAudioBridgeContextCanceled(t *testing.T) {
 		t.Fatal("Close did not finish after context cancellation")
 	}
 }
+
+type countingWriteCloser struct {
+	writes int
+	bytes  int
+}
+
+func (c *countingWriteCloser) Write(p []byte) (int, error) {
+	c.writes++
+	c.bytes += len(p)
+	return len(p), nil
+}
+
+func (c *countingWriteCloser) Close() error { return nil }
+
+func TestAudioBridgeWritePhysicalPacesSilence(t *testing.T) {
+	bridge := newAudioBridge(context.Background(), "computer playback", "source", "destination")
+	bridge.blockInterval = 20 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	sink := &countingWriteCloser{}
+	p := &bridgeProcess{
+		ctx:    ctx,
+		cancel: cancel,
+		in:     sink,
+		ioDone: make(chan struct{}),
+	}
+	go bridge.writePhysical(p)
+	time.Sleep(110 * time.Millisecond)
+	cancel()
+	<-p.ioDone
+
+	if sink.writes < 2 || sink.writes > 10 {
+		t.Fatalf("silence writes in 110ms = %d, want paced 2..10 blocks (not tight loop)", sink.writes)
+	}
+	if sink.bytes != sink.writes*bridgeBlockBytes {
+		t.Fatalf("silence bytes = %d, want %d", sink.bytes, sink.writes*bridgeBlockBytes)
+	}
+}
+
+func TestAudioBridgeStopPhysicalDoesNotTriggerLost(t *testing.T) {
+	bridge := newAudioBridge(context.Background(), "computer playback", "source", "destination")
+	ctx, cancel := context.WithCancel(bridge.ctx)
+	r, w := io.Pipe()
+	p := &bridgeProcess{
+		ctx:    ctx,
+		cancel: cancel,
+		in:     w,
+		ioDone: make(chan struct{}),
+	}
+	bridge.physical = p
+	go bridge.writePhysical(p)
+	go func() {
+		_, _ = io.Copy(io.Discard, r)
+	}()
+
+	time.Sleep(30 * time.Millisecond)
+	bridge.stopPhysical()
+	_ = r.Close()
+
+	select {
+	case <-bridge.physicalLost:
+		t.Fatal("intentional stopPhysical triggered physicalLost")
+	default:
+	}
+	if err := bridge.healthError(); err != nil {
+		t.Fatalf("intentional stopPhysical recorded healthError: %v", err)
+	}
+}
+
+type chunkedReader struct {
+	chunks [][]byte
+	index  int
+}
+
+func (r *chunkedReader) Read(p []byte) (int, error) {
+	if r.index >= len(r.chunks) {
+		return 0, io.EOF
+	}
+	n := copy(p, r.chunks[r.index])
+	if n == len(r.chunks[r.index]) {
+		r.index++
+	} else {
+		r.chunks[r.index] = r.chunks[r.index][n:]
+	}
+	return n, nil
+}
+
+func TestReadAlignedFramesPreservesFourByteBoundary(t *testing.T) {
+	src := &chunkedReader{
+		chunks: [][]byte{
+			{1, 2, 3},
+			{4, 5},
+			{6, 7, 8, 9, 10, 11},
+			{12},
+		},
+	}
+	var got [][]byte
+	var flat []byte
+	err := readAlignedFrames(src, 8, func(chunk []byte) {
+		if len(chunk)%pcmFrameBytes != 0 {
+			t.Fatalf("emitted unaligned chunk len=%d", len(chunk))
+		}
+		got = append(got, append([]byte(nil), chunk...))
+		flat = append(flat, chunk...)
+	})
+	if err != io.EOF {
+		t.Fatalf("err = %v, want EOF", err)
+	}
+	want := []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
+	if string(flat) != string(want) {
+		t.Fatalf("reconstructed bytes = %v, want %v (chunks=%v)", flat, want, got)
+	}
+}
+
+func TestFadeInPCMStartsAtZeroAndReachesFull(t *testing.T) {
+	// 4 frames of constant full positive amplitude (0x7fff on L and R).
+	data := make([]byte, 4*pcmFrameBytes)
+	for i := 0; i < len(data); i += 2 {
+		data[i], data[i+1] = 0xff, 0x7f
+	}
+	fadeInPCM(data, 4)
+	firstL := int16(uint16(data[0]) | uint16(data[1])<<8)
+	lastL := int16(uint16(data[12]) | uint16(data[13])<<8)
+	if firstL != 0 {
+		t.Fatalf("first faded sample = %d, want 0", firstL)
+	}
+	if lastL <= 16000 {
+		t.Fatalf("last faded sample = %d, want ramped near full", lastL)
+	}
+}
+
+func TestAudioBridgeWritePhysicalDoesNotInjectSilenceDuringJitter(t *testing.T) {
+	bridge := newAudioBridge(context.Background(), "computer playback", "source", "destination")
+	bridge.blockInterval = 15 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	var written [][]byte
+	sink := &recordingWriteCloser{onWrite: func(p []byte) {
+		written = append(written, append([]byte(nil), p...))
+	}}
+	p := &bridgeProcess{
+		ctx:    ctx,
+		cancel: cancel,
+		in:     sink,
+		ioDone: make(chan struct{}),
+	}
+	// Pre-seed first active frame so writer leaves idle immediately.
+	active := make([]byte, bridgeBlockBytes)
+	for i := 0; i < len(active); i += 2 {
+		active[i], active[i+1] = 0x10, 0x20
+	}
+	bridge.enqueueBlock(active)
+	go bridge.writePhysical(p)
+
+	// Send 3 more blocks spaced by 25ms (> blockInterval 15ms, < idleGrace 60ms).
+	for i := 0; i < 3; i++ {
+		time.Sleep(25 * time.Millisecond)
+		bridge.enqueueBlock(active)
+	}
+	time.Sleep(15 * time.Millisecond)
+	cancel()
+	<-p.ioDone
+
+	if len(written) != 4 {
+		t.Fatalf("writes during jittered active stream = %d, want exactly 4 (no spurious silence)", len(written))
+	}
+}
+
+type recordingWriteCloser struct {
+	onWrite func([]byte)
+}
+
+func (r *recordingWriteCloser) Write(p []byte) (int, error) {
+	if r.onWrite != nil {
+		r.onWrite(p)
+	}
+	return len(p), nil
+}
+
+func (r *recordingWriteCloser) Close() error { return nil }
 
 func testReconnectBridge(ctx context.Context, marker, exitMarker string) *audioBridge {
 	bridge := newAudioBridge(ctx, "test", "source", "destination")

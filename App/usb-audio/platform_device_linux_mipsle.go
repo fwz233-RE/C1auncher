@@ -84,9 +84,9 @@ func openPlatform() (*devicePlatform, error) {
 	p := &devicePlatform{display: display, lease: lease, output: make(chan keyInput, 16), stop: make(chan struct{}), done: make(chan struct{})}
 	p.inputs = openInputs()
 	if len(p.inputs) == 0 {
-		_ = unix.Close(display)
-		_ = unix.Close(lease)
-		return nil, errors.New("no input devices available")
+		close(p.output)
+		close(p.done)
+		return p, nil
 	}
 	for _, input := range p.inputs {
 		if input.path != "/dev/input/event0" {
