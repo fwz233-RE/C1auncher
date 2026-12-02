@@ -20,14 +20,18 @@ const (
 )
 
 type devicePlatform struct {
-	display int
-	inputs  []int
-	output  chan Event
-	last    Frame
-	ready   bool
-	close   sync.Once
-	stop    chan struct{}
-	done    chan struct{}
+	display       int
+	inputs        []int
+	output        chan Event
+	last          Frame
+	ready         bool
+	usedGray      bool
+	grayMu        sync.Mutex
+	grayChecked   bool
+	graySupported bool
+	close         sync.Once
+	stop          chan struct{}
+	done          chan struct{}
 }
 
 func OpenPlatform() (Platform, error) {
@@ -53,7 +57,16 @@ func (platform *devicePlatform) Draw(next Frame, full bool) error {
 	}
 	full = full || !platform.ready
 	if full {
+		// Arm fast_refresh_only=0 and refresh=1 BEFORE writing /dev/epaper_lcd
+		// so the kernel disp_proc workqueue performs a full slow refresh on THIS frame.
 		if err := writeControl(epaperFastOnly, "0"); err != nil {
+			return err
+		}
+		if err := writeControl(epaperRefresh, "1"); err != nil {
+			return fmt.Errorf("full refresh: %w", err)
+		}
+	} else {
+		if err := writeControl(epaperFastOnly, "1"); err != nil {
 			return err
 		}
 	}
@@ -63,11 +76,6 @@ func (platform *devicePlatform) Draw(next Frame, full bool) error {
 	}
 	if count != len(next) {
 		return io.ErrShortWrite
-	}
-	if full {
-		if err := errors.Join(writeControl(epaperRefresh, "1"), writeControl(epaperFastOnly, "1")); err != nil {
-			return fmt.Errorf("full refresh: %w", err)
-		}
 	}
 	platform.last, platform.ready = next, true
 	return nil
@@ -83,6 +91,10 @@ func (platform *devicePlatform) Close() error {
 			_ = unix.Close(descriptor)
 		}
 		platform.inputs = nil
+		_ = writeControl(epaperFastOnly, "0")
+		if platform.usedGray {
+			_ = writeControl(epaperRefresh, "1")
+		}
 		if platform.display >= 0 {
 			_ = unix.Close(platform.display)
 			platform.display = -1

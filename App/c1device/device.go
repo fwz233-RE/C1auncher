@@ -4,9 +4,31 @@ const (
 	DisplayWidth  = 296
 	DisplayHeight = 152
 	FrameBytes    = DisplayWidth * (DisplayHeight / 8)
+	Gray32Bytes   = DisplayWidth * DisplayHeight
 )
 
 type Frame [FrameBytes]byte
+
+// Gray32Frame holds 296x152 per-pixel grayscale ranks in row-major order:
+// 0 = pure white, 31 = pure black.
+type Gray32Frame [Gray32Bytes]byte
+
+type GrayClearMode uint8
+
+const (
+	GrayClearNative GrayClearMode = iota
+	GrayClearFastWhite
+	GrayClearNone
+)
+
+type GrayOptions struct {
+	Clear GrayClearMode
+}
+
+type Gray32Platform interface {
+	SupportsGray32() bool
+	DrawGray32(Gray32Frame, GrayOptions) error
+}
 
 type Key uint8
 
