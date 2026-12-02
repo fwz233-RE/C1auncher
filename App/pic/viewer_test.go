@@ -218,3 +218,38 @@ func TestExtremeAspectRatioRetainsOnePixel(t *testing.T) {
 		}
 	}
 }
+
+func TestGray32ToggleAndFallback(t *testing.T) {
+	picture := image.NewGray(image.Rect(0, 0, 296, 152))
+	state := pictureState{current: picture, immersive: true, graySupported: true, grayMode: true}
+	if !state.shouldDrawGray32() {
+		t.Fatal("expected gray32 active in clean immersive mode")
+	}
+	state.handle(c1device.Event{Key: c1device.KeyRune, Rune: 'g'})
+	if state.grayMode || state.shouldDrawGray32() {
+		t.Fatal("g did not switch to BW mode")
+	}
+	state.notice = ""
+	state.handle(c1device.Event{Key: c1device.KeyRune, Rune: 'G'})
+	if !state.grayMode {
+		t.Fatal("G did not switch back to gray32 mode")
+	}
+	// Notice overlay forces BW until notice clears.
+	if state.shouldDrawGray32() {
+		t.Fatal("expected BW draw while notice is visible")
+	}
+	state.notice = ""
+	if !state.shouldDrawGray32() {
+		t.Fatal("expected gray32 once notice clears")
+	}
+	// Unsupported core stays BW and informs user.
+	legacy := pictureState{current: picture, immersive: true, graySupported: false}
+	legacy.handle(c1device.Event{Key: c1device.KeyRune, Rune: 'g'})
+	if legacy.grayMode || legacy.notice == "" {
+		t.Fatal("legacy core should keep BW and show upgrade notice")
+	}
+	ranks := renderImmersiveGray32(picture)
+	if ranks[0] != 31 {
+		t.Fatalf("black image pixel rank=%d want 31", ranks[0])
+	}
+}

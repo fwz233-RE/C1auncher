@@ -119,3 +119,11 @@ func renderImmersive(picture image.Image) c1device.Frame {
 	}
 	return canvas.Frame(128)
 }
+
+func renderImmersiveGray32(picture image.Image) c1device.Gray32Frame {
+	canvas := c1device.NewCanvas()
+	if picture != nil {
+		canvas.DrawImageGray(picture, fitImageRect(picture.Bounds(), image.Rect(0, 0, c1device.DisplayWidth, c1device.DisplayHeight)))
+	}
+	return canvas.Gray32Frame()
+}

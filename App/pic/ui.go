@@ -18,6 +18,7 @@ const (
 	pictureWallpaper
 	pictureDelete
 	pictureRefresh
+	pictureToggleGray
 	pictureQuit
 )
 
@@ -28,11 +29,19 @@ type pictureState struct {
 	picturesDir      string
 	notice           string
 	immersive        bool
+	graySupported    bool
+	grayMode         bool
 	loading          bool
 	loadRequested    bool
 	refreshRequested bool
 	confirmWallpaper bool
 	confirmDelete    bool
+}
+
+func (state pictureState) shouldDrawGray32() bool {
+	return state.immersive && state.current != nil && !state.loading &&
+		!state.confirmWallpaper && !state.confirmDelete &&
+		state.notice == "" && state.graySupported && state.grayMode
 }
 
 func pictureActionForEvent(event c1device.Event) pictureAction {
@@ -58,6 +67,8 @@ func pictureActionForEvent(event c1device.Event) pictureAction {
 			return pictureDelete
 		case 'r', 'R':
 			return pictureRefresh
+		case 'g', 'G':
+			return pictureToggleGray
 		}
 	}
 	return pictureNone
@@ -149,6 +160,17 @@ func (state *pictureState) handle(event c1device.Event) (bool, bool) {
 		}
 	case pictureRefresh:
 		state.refreshRequested = true
+	case pictureToggleGray:
+		if state.graySupported {
+			state.grayMode = !state.grayMode
+			if state.grayMode {
+				state.notice = "已切换为 32 灰阶模式"
+			} else {
+				state.notice = "已切换为 黑白抖动模式"
+			}
+		} else {
+			state.notice = "请更新系统核心以开启 32 灰阶"
+		}
 	}
 	return true, false
 }

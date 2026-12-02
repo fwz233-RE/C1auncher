@@ -181,6 +181,48 @@ func (canvas *Canvas) DrawImage(source image.Image, rect image.Rectangle) {
 	}
 }
 
+// DrawImageGray draws an image into the canvas while preserving 8-bit
+// luminance levels (no 1-bit dithering) for 32-level hardware grayscale output.
+func (canvas *Canvas) DrawImageGray(source image.Image, rect image.Rectangle) {
+	rect = rect.Intersect(canvas.image.Bounds())
+	if rect.Empty() || source == nil {
+		return
+	}
+	sourceBounds := source.Bounds()
+	if sourceBounds.Empty() {
+		return
+	}
+	sourceWidth, sourceHeight := sourceBounds.Dx(), sourceBounds.Dy()
+	destinationWidth, destinationHeight := rect.Dx(), rect.Dy()
+	for y := rect.Min.Y; y < rect.Max.Y; y++ {
+		for x := rect.Min.X; x < rect.Max.X; x++ {
+			sourceX := sourceBounds.Min.X + (x-rect.Min.X)*sourceWidth/destinationWidth
+			sourceY := sourceBounds.Min.Y + (y-rect.Min.Y)*sourceHeight/destinationHeight
+			gray := color.GrayModel.Convert(source.At(sourceX, sourceY)).(color.Gray).Y
+			canvas.image.SetGray(x, y, color.Gray{Y: gray})
+		}
+	}
+}
+
+// Gray32Frame quantizes the canvas 8-bit luminance (255=white..0=black) into
+// 32-level EPD ranks (0=white..31=black).
+func (canvas *Canvas) Gray32Frame() Gray32Frame {
+	var ranks Gray32Frame
+	for y := 0; y < DisplayHeight; y++ {
+		for x := 0; x < DisplayWidth; x++ {
+			lum := int(canvas.image.GrayAt(x, y).Y)
+			rank := ((255-lum)*31 + 127) / 255
+			if rank < 0 {
+				rank = 0
+			} else if rank > 31 {
+				rank = 31
+			}
+			ranks[y*DisplayWidth+x] = byte(rank)
+		}
+	}
+	return ranks
+}
+
 var imageDither = [4][4]uint8{
 	{96, 160, 112, 176},
 	{192, 32, 208, 48},

@@ -127,8 +127,32 @@ func run() error {
 	defer stop()
 	loader := newPictureLoader(ctx, loadPictureContext)
 	defer loader.close()
-	state := pictureState{selected: -1, picturesDir: picturesDir, notice: "正在扫描 Pic / Pictures…"}
-	draw := func() error { return platform.Draw(renderPicture(state, face, face), true) }
+	grayPlatform, hasGray := platform.(c1device.Gray32Platform)
+	graySupported := hasGray && grayPlatform.SupportsGray32()
+	state := pictureState{
+		selected:      -1,
+		picturesDir:   picturesDir,
+		notice:        "正在扫描 Pic / Pictures…",
+		graySupported: graySupported,
+		grayMode:      graySupported,
+	}
+	wasGray := false
+	draw := func() error {
+		if state.shouldDrawGray32() && grayPlatform != nil {
+			clearMode := c1device.GrayClearNative
+			if wasGray {
+				clearMode = c1device.GrayClearFastWhite
+			}
+			if err := grayPlatform.DrawGray32(renderImmersiveGray32(state.current), c1device.GrayOptions{Clear: clearMode}); err == nil {
+				wasGray = true
+				return nil
+			} else {
+				fmt.Fprintf(os.Stderr, "gray32 fallback: %v\n", err)
+			}
+		}
+		wasGray = false
+		return platform.Draw(renderPicture(state, face, face), true)
+	}
 	if err := draw(); err != nil {
 		return err
 	}
