@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Version = '0.1.1',
+    [string]$Version = '0.1.2',
     [string]$OutputPath,
     [string]$AssetPath
 )
@@ -31,11 +31,11 @@ Push-Location $appRoot
 try {
     $env:GOOS = 'windows'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
     Remove-Item Env:GOMIPS -ErrorAction SilentlyContinue
-    go test ./...
+    go test -tags headless ./...
     if ($LASTEXITCODE -ne 0) { throw 'Host tests failed.' }
-    go vet ./...
+    go vet -tags headless ./...
     if ($LASTEXITCODE -ne 0) { throw 'Host vet failed.' }
-    go run . --check $embeddedPath
+    go run -tags headless . --check $embeddedPath
     if ($LASTEXITCODE -ne 0) { throw 'Invalid built-in animation asset.' }
     $goRoot = (& go env GOROOT).Trim()
     if ($LASTEXITCODE -ne 0) { throw 'Cannot locate Go runtime license.' }

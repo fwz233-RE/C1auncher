@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-var version = "0.1.1"
+var version = "0.1.2"
 var createDisplay = openDisplay
 
 type options struct {
@@ -24,6 +24,13 @@ type display interface {
 	draw(frame, bool) error
 	events() <-chan uint16
 	close() error
+}
+type dynamicDisplay interface {
+	drawDynamic(frame) error
+	endDynamic() error
+}
+type intervalHint interface {
+	defaultInterval() time.Duration
 }
 
 func defaultAsset() string {
@@ -48,7 +55,7 @@ func run(args []string) error {
 	fs.StringVar(&o.path, "file", "", "C1BA0001 preprocessed animation (.bap)")
 	fs.StringVar(&o.check, "check", "", "validate every frame and print metadata; no hardware")
 	fs.StringVar(&o.preview, "preview", "", "write an animation frame to a PNG on the host (built-in media by default)")
-	fs.DurationVar(&o.interval, "interval", 700*time.Millisecond, "minimum wait between frame submissions, 100ms..2s; not panel FPS")
+	fs.DurationVar(&o.interval, "interval", 0, "minimum wait between frame submissions (0=auto, or 16ms..2s)")
 	fs.DurationVar(&o.duration, "duration", 0, "exit after this duration (0 means unlimited)")
 	fs.BoolVar(&o.loop, "loop", true, "loop at the original media speed, skipping overdue frames")
 	if err := fs.Parse(args); err != nil {
@@ -87,8 +94,8 @@ func run(args []string) error {
 		}
 		return writePreviewAt(o.path, o.preview, uint32(*previewFrame))
 	}
-	if o.interval < 100*time.Millisecond || o.interval > 2*time.Second || o.duration < 0 {
-		return errors.New("interval must be 100ms..2s and duration must be nonnegative")
+	if (o.interval != 0 && (o.interval < 16*time.Millisecond || o.interval > 2*time.Second)) || o.duration < 0 {
+		return errors.New("interval must be 0 (auto) or 16ms..2s and duration must be nonnegative")
 	}
 	debug.SetMemoryLimit(8 << 20)
 	debug.SetGCPercent(50)
@@ -137,6 +144,15 @@ func play(ctx context.Context, o options) (result error) {
 	var last frame
 	ready := false
 	help := false
+	dyn, hasDyn := d.(dynamicDisplay)
+	interval := o.interval
+	if interval == 0 {
+		if hint, ok := d.(intervalHint); ok {
+			interval = hint.defaultInterval()
+		} else {
+			interval = 700 * time.Millisecond
+		}
+	}
 	draw := func(full bool) error {
 		f, err := a.read(a.index(p.position(time.Now())))
 		if err != nil {
@@ -146,6 +162,19 @@ func play(ctx context.Context, o options) (result error) {
 			f = messageFrame("BAD APPLE", "OK / SPACE / P: PAUSE", "LEFT / RIGHT: SEEK 5S", "N: RESTART  H: HELP", "R: CLEAN WHEN PAUSED", "Q / BACK / HOME: EXIT")
 		} else if p.paused {
 			banner(&f, "PAUSED  OK:PLAY N:RESTART")
+		}
+		if !p.paused && !help && !full && hasDyn {
+			if err := dyn.drawDynamic(f); err != nil {
+				return err
+			}
+			last = f
+			ready = true
+			return nil
+		}
+		if hasDyn {
+			if err := dyn.endDynamic(); err != nil {
+				return err
+			}
 		}
 		if ready && last == f && !full {
 			return nil
@@ -157,12 +186,13 @@ func play(ctx context.Context, o options) (result error) {
 		ready = true
 		return nil
 	}
-	// First paint is a full refresh; establish the media clock afterwards.
-	if err = draw(true); err != nil {
+	// First paint: dynamic EPD sessions perform their own initial native clear;
+	// static/legacy displays do a full refresh first. Establish media clock afterwards.
+	if err = draw(!hasDyn); err != nil {
 		return err
 	}
 	p.started = time.Now()
-	timer := time.NewTimer(o.interval)
+	timer := time.NewTimer(interval)
 	defer timer.Stop()
 	input := d.events()
 	for {
@@ -221,7 +251,7 @@ func play(ctx context.Context, o options) (result error) {
 			}
 			// A single-shot timer means slow writes never build a pending frame queue.
 			// Media time, not frame count, chooses the next frame, including on resume.
-			timer.Reset(o.interval)
+			timer.Reset(interval)
 		}
 	}
 }
