@@ -1,5 +1,6 @@
 /* Real software-only framebuffer checks; no display, PTY or device I/O. */
 #include "ui/render.h"
+#include "ui/ime_layout.h"
 #include "display/frame.h"
 #include "pkg/text.h"
 #include "c1_ime_client.h"
@@ -186,19 +187,100 @@ int main(void)
     strcpy(view.preedit, "ni");
     for (unsigned i = 0; i < view.candidate_count; ++i) strcpy(view.candidates[i], "你好");
     for (unsigned selected = 0; selected < view.candidate_count; ++selected) {
+        c1_ime_candidate_layout layout;
         memset(frame, 0, sizeof(frame));
         view.highlighted_candidate = selected;
+        c1_ime_layout_candidates(&view, 4U, 288U, false, &layout);
+        assert(layout.count == 5U);
         c1_ui_render_input(frame, &state, &view, true, false);
         for (unsigned i = 0; i < view.candidate_count; ++i)
-            assert(pixel(frame, 3U + i * 59U, 135U) == (i == selected));
+            assert(pixel(frame, layout.slots[i].x, 135U) == (i == selected));
         /* Padding outside the candidate strip and the terminal content remain clear. */
         assert(!pixel(frame, 0U, 135U) && !pixel(frame, 10U, 118U));
     }
     state.page = C1_UI_PAGE_LOCK_TEXT;
     view.highlighted_candidate = 1;
     memset(frame, 0, sizeof(frame));
-    c1_ui_render_input(frame, &state, &view, true, false);
-    assert(pixel(frame, 62U, 135U) && !pixel(frame, 3U, 135U));
+    {
+        c1_ime_candidate_layout layout;
+        c1_ime_layout_candidates(&view, 4U, 288U, false, &layout);
+        c1_ui_render_input(frame, &state, &view, true, false);
+        assert(pixel(frame, layout.slots[1].x, 135U) && !pixel(frame, layout.slots[0].x, 135U));
+    }
+    /* Adaptive candidate bar: mixed 1-4 char words fit completely without truncation,
+     * and when 5 long candidates overflow, highlighting any candidate expands it in full. */
+    {
+        struct c1_ime_response wide = {0};
+        c1_ime_candidate_layout layout;
+        wide.flags = C1_IME_READY | C1_IME_CHINESE | C1_IME_COMPOSING;
+        wide.candidate_count = 5U;
+        strcpy(wide.candidates[0], "中国");
+        strcpy(wide.candidates[1], "电子书");
+        strcpy(wide.candidates[2], "中");
+        strcpy(wide.candidates[3], "你好世界");
+        strcpy(wide.candidates[4], "心");
+        wide.highlighted_candidate = 0U;
+        c1_ime_layout_candidates(&wide, 4U, 288U, false, &layout);
+        assert(layout.count == 5U);
+        for (unsigned i = 0; i < 5U; ++i) {
+            assert(layout.slots[i].text_width >= 16U + (unsigned)c1pkg_text_width(wide.candidates[i]));
+        }
+
+        /* Overflow case with a 7-char phrase: highlighting slot 1 expands it to full 7 chars,
+         * and moving highlight to slot 3 expands slot 3 to full 3 chars. */
+        strcpy(wide.candidates[1], "中华人民共和国");
+        strcpy(wide.candidates[3], "电子书");
+        wide.highlighted_candidate = 1U;
+        c1_ime_layout_candidates(&wide, 4U, 288U, false, &layout);
+        assert(layout.slots[1].text_width >= 16U + (unsigned)c1pkg_text_width("中华人民共和国"));
+        wide.highlighted_candidate = 3U;
+        c1_ime_layout_candidates(&wide, 4U, 288U, false, &layout);
+        assert(layout.slots[3].text_width >= 16U + (unsigned)c1pkg_text_width("电子书"));
+
+        /* Overflow case: 5 four-character idioms; highlighting each expands it in full. */
+        for (unsigned i = 0; i < 5U; ++i) strcpy(wide.candidates[i], "一心一意");
+        for (unsigned sel = 0; sel < 5U; ++sel) {
+            wide.highlighted_candidate = sel;
+            c1_ime_layout_candidates(&wide, 4U, 288U, false, &layout);
+            assert(layout.slots[sel].text_width >= 16U + (unsigned)c1pkg_text_width("一心一意"));
+        }
+
+        /* Preedit tail-scrolling preserves trailing UTF-8 characters. */
+        char fitted[128];
+        c1_ime_fit_preedit(fitted, sizeof(fitted),
+                           "zhong'hua'ren'min'gong'he'guo'wan'sui'test'tail", 120U);
+        assert(strncmp(fitted, "..", 2U) == 0);
+        assert(strstr(fitted, "tail") != NULL);
+        assert(c1pkg_text_width(fitted) <= 120);
+
+        /* STATUS_LIMIT badge renders cleanly in the top-right of the IME strip. */
+        wide.status = C1_IME_STATUS_LIMIT;
+        strcpy(wide.preedit, "nihao");
+        memset(frame, 0, sizeof(frame));
+        c1_ui_render_input(frame, &state, &wide, true, false);
+        unsigned badge_pixels = 0U;
+        for (unsigned y = 120U; y < 135U; ++y)
+            for (unsigned x = 220U; x < 292U; ++x)
+                badge_pixels += pixel(frame, x, y);
+        assert(badge_pixels > 0U);
+    }
+    /* Keyboard layer indicator renders differently in header for UPPER / SYMBOLS. */
+    {
+        c1_ui_state s_lower = c1_ui_initial_state();
+        c1_ui_state s_upper = s_lower;
+        c1_ui_state s_sym = s_lower;
+        c1_ui_status st = {0};
+        uint8_t f_lower[C1_DISPLAY_FRAME_BYTES], f_upper[C1_DISPLAY_FRAME_BYTES], f_sym[C1_DISPLAY_FRAME_BYTES];
+        s_lower.page = s_upper.page = s_sym.page = C1_UI_PAGE_LOCK_TEXT;
+        s_lower.keyboard_layer = C1_UI_KEYBOARD_LOWER;
+        s_upper.keyboard_layer = C1_UI_KEYBOARD_UPPER;
+        s_sym.keyboard_layer = C1_UI_KEYBOARD_SYMBOLS;
+        c1_ui_render(f_lower, &s_lower, &st, NULL);
+        c1_ui_render(f_upper, &s_upper, &st, NULL);
+        c1_ui_render(f_sym, &s_sym, &st, NULL);
+        assert(memcmp(f_lower, f_upper, sizeof(f_lower)) != 0);
+        assert(memcmp(f_upper, f_sym, sizeof(f_upper)) != 0);
+    }
     state.page = C1_UI_PAGE_WIFI_PASSWORD;
     memset(frame, 0, sizeof(frame));
     c1_ui_render_input(frame, &state, &view, true, false);

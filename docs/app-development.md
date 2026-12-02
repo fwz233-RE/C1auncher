@@ -7,6 +7,7 @@
 - 第一个程序：[`examples/hello`](../examples/hello/README.md)，标准 C 终端应用，不需要图形库。
 - 图形、文字与按键：[`App/book-reader`](../App/book-reader/README.md)、[`App/pic`](../App/pic/README.md)。
 - 共用设备接口：`App/c1device/`，供同级 Go 应用通过本地模块引用。
+- 中文输入法接入：[`docs/ime-sdk.md`](ime-sdk.md)，说明如何通过 Go（`App/c1device`）或纯 C17 SDK 调用桌面内置中文拼音输入法服务（`/run/c1-ime/socket`）。
 - 音乐播放：[`App/music-player`](../App/music-player/README.md)。
 - 实时音频和按键：[`Pinao`](../Pinao/README.md)。
 - 游戏实现：[`ChiChuGames`](../ChiChuGames/README.md)。

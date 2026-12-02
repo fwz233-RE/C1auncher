@@ -27,9 +27,16 @@ static bool push(c1_input_method *input, struct c1_ime_request request)
 
 bool c1_input_method_toggle(c1_input_method *input, const char *path, int64_t now)
 {
+    bool was_failed = input->failed;
     if (input->failed && input->client.fd >= 0) return false;
     if (input->client.fd < 0) {
-        if (c1_ime_connect(&input->client, path) < 0) { input->failed = true; return false; }
+        if (c1_ime_connect(&input->client, path) < 0) {
+            /* First failed toggle surfaces the error strip; a second toggle
+             * while the error strip is already shown dismisses it cleanly back
+             * to English instead of trapping the terminal in 6-row error mode. */
+            input->failed = !was_failed;
+            return false;
+        }
         input->deadline = now + 5000;
     }
     bool enabled = !input->enabled;
@@ -85,6 +92,8 @@ static bool resolve_key(c1_input_method *input, struct c1_ime_request *request,
         uint32_t index = key >= '1' && key <= '5' ? key - '1' : input->view.highlighted_candidate;
         if (index < input->view.candidate_count)
             *request = (struct c1_ime_request){C1_IME_OP_SELECT, 0, 0, index};
+        else if (key == C1_IME_KEY_RETURN && input->view.candidate_count == 0U)
+            return false; /* Let server commit raw ASCII preedit on Enter. */
         else { local = true; consumed = true; } /* Empty/short page never commits a hidden slot. */
     }
     if (!local) return false;

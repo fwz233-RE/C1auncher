@@ -154,7 +154,7 @@ function Convert-ToWslPath([string]$Path) {
 }
 
 if (-not $SkipBuild) {
-    & (Join-Path $PSScriptRoot 'build.ps1') -CrossCompile $CrossCompile
+    & (Join-Path $PSScriptRoot 'build.ps1') -CrossCompile $CrossCompile -RequireImeBundle
     $postBuildIdentity = Get-SourceIdentity
     if ($postBuildIdentity.Head -cne $sourceIdentity.Head -or $postBuildIdentity.Revision -cne $sourceIdentity.Revision) {
         throw 'The source identity changed during the build; refusing to sign artifacts.'

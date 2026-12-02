@@ -7,6 +7,7 @@
 #include "gui_locale.h"
 #include "platform/app_lease.h"
 #include "ui/input_method.h"
+#include "ui/ime_layout.h"
 #include "ui/chrome.h"
 #include "ui/focus.h"
 #include "gui_refresh.h"
@@ -712,16 +713,24 @@ static void render_gui(struct gui_state *s)
              GUI_LABEL(s, "空格刷新 左键返回本地", "Space:refresh Left:local"), 280U, true);
     }
     if (gui_ime_visible(s)) {
+        c1_ime_candidate_layout layout;
         box(s, 6U, 91U, 284U, 1U, true);
-        text(s, 6U, 93U, s->ime_view.preedit[0] ? s->ime_view.preedit :
-             GUI_LABEL(s, "中文 Shift+Space切换", "Chinese; Shift+Space toggles"), 284U, true);
-        for (row = 0U; row < s->ime_view.candidate_count && row < C1_IME_MAX_CANDIDATES; ++row) {
-            unsigned int x = 6U + (unsigned int)row * 57U;
+        if (s->ime_view.preedit[0]) {
+            char fitted_preedit[C1_IME_TEXT_CAPACITY];
+            c1_ime_fit_preedit(fitted_preedit, sizeof(fitted_preedit), s->ime_view.preedit, 284U);
+            c1pkg_text(s->frame, 6U, 93U, fitted_preedit, 284U, true);
+        } else {
+            text(s, 6U, 93U, GUI_LABEL(s, "中文 Shift+Space切换", "Chinese; Shift+Space toggles"), 284U, true);
+        }
+        c1_ime_layout_candidates(&s->ime_view, 6U, 284U, true, &layout);
+        for (row = 0U; row < layout.count; ++row) {
+            const c1_ime_candidate_slot *slot = &layout.slots[row];
             char number[2] = {(char)('1' + row), '\0'};
             bool highlighted = row == s->ime_view.highlighted_candidate;
-            if (highlighted) box(s, x - 1U, 112U, 56U, 18U, true);
-            text(s, x, 113U, number, 8U, !highlighted);
-            text(s, x + 9U, 113U, s->ime_view.candidates[row], 46U, !highlighted);
+            if (highlighted) box(s, slot->x, 112U, slot->box_width, 18U, true);
+            text(s, slot->text_x, 113U, number, 8U, !highlighted);
+            if (slot->text_width > 9U)
+                text(s, slot->text_x + 9U, 113U, s->ime_view.candidates[row], slot->text_width - 9U, !highlighted);
         }
     }
     render_footer(s, gui_footer_status(s));
@@ -1178,10 +1187,19 @@ static int gui_ime_pump(struct gui_state *s, const struct c1pkg_config *config, 
     result = c1_input_method_tick(&s->input_method, &response, (int64_t)now_ms);
     if (result < 0) { gui_ime_error(s); select_visible(s); return 0; }
     if (!result) { select_visible(s); return 0; }
-    if (response.status != C1_IME_STATUS_OK || !(response.flags & C1_IME_READY) ||
-        ((response.flags & C1_IME_TRUNCATED) && response.commit[0]) ||
-        (!s->ime_ready && response.request.operation != C1_IME_OP_STATUS)) {
-        gui_ime_error(s); select_visible(s); return 0;
+    {
+        bool limit_hit = response.status == C1_IME_STATUS_LIMIT &&
+                         (response.flags & C1_IME_READY) &&
+                         (response.flags & C1_IME_CONSUMED);
+        if ((!limit_hit && response.status != C1_IME_STATUS_OK) || !(response.flags & C1_IME_READY) ||
+            ((response.flags & C1_IME_TRUNCATED) && response.commit[0]) ||
+            (!s->ime_ready && response.request.operation != C1_IME_OP_STATUS)) {
+            gui_ime_error(s); select_visible(s); return 0;
+        }
+        if (limit_hit) {
+            snprintf(s->status, sizeof(s->status), "%s",
+                     GUI_LABEL(s, "拼音已达上限 请选词或删除", "Pinyin limit; select or erase"));
+        }
     }
     s->ime_ready = 1;
     s->ime_view = response;

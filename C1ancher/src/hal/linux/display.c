@@ -10,34 +10,60 @@
 #include <string.h>
 #include <unistd.h>
 
+#ifndef C1_EPAPER_DEVICE
 #define C1_EPAPER_DEVICE "/dev/epaper_lcd"
+#endif
+#ifndef C1_EPAPER_REFRESH
 #define C1_EPAPER_REFRESH "/sys/devices/platform/e0266a128/epaper/refresh"
+#endif
+#ifndef C1_EPAPER_FAST_REFRESH_ONLY
+#define C1_EPAPER_FAST_REFRESH_ONLY "/sys/devices/platform/e0266a128/epaper/fast_refresh_only"
+#endif
 
 static uint8_t cached_frame[C1_DISPLAY_FRAME_BYTES];
 static bool cached_frame_valid;
 static c1_linux_display_stats display_stats;
 
-static bool write_refresh(int *error_number)
+static bool write_sysfs_digit(const char *path, char digit, int *error_number)
 {
-    static const char value[] = "1";
-    int descriptor = open(C1_EPAPER_REFRESH, O_WRONLY | O_CLOEXEC);
+    int descriptor = open(path, O_WRONLY | O_CLOEXEC);
     ssize_t written;
 
     if (descriptor < 0) {
-        *error_number = errno;
+        if (error_number != NULL) {
+            *error_number = errno;
+        }
         return false;
     }
-    written = write(descriptor, value, sizeof(value) - 1U);
-    if (written != (ssize_t)(sizeof(value) - 1U)) {
-        *error_number = written < 0 ? errno : EIO;
+    written = write(descriptor, &digit, 1U);
+    if (written != 1) {
+        if (error_number != NULL) {
+            *error_number = written < 0 ? errno : EIO;
+        }
         close(descriptor);
         return false;
     }
     if (close(descriptor) != 0) {
-        *error_number = errno;
+        if (error_number != NULL) {
+            *error_number = errno;
+        }
         return false;
     }
     return true;
+}
+
+static bool arm_full_refresh(int *error_number)
+{
+    int fast_error = 0;
+
+    /* Clear any stale fast_refresh_only=1 left by an external app, then arm
+     * refresh=1 BEFORE write(/dev/epaper_lcd) so disp_proc executes a slow
+     * full refresh (e0266a128_lcd_init + 0x24/0x26 + 0xf7) on THIS frame. */
+    if (!write_sysfs_digit(C1_EPAPER_FAST_REFRESH_ONLY, '0', &fast_error) &&
+        fast_error != ENOENT && error_number != NULL) {
+        *error_number = fast_error;
+    }
+    return write_sysfs_digit(C1_EPAPER_REFRESH, '1', error_number);
 }
 
 static c1_status emit_result(c1_record_sink sink,
@@ -97,6 +123,10 @@ static c1_status write_frame(const uint8_t *frame,
         return emit_result(sink, false, false, true, false, 0, 0);
     }
 
+    if (request_refresh) {
+        refresh_requested = arm_full_refresh(&refresh_error);
+    }
+
     descriptor = open(C1_EPAPER_DEVICE, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
     if (descriptor < 0) {
         write_error = errno;
@@ -111,10 +141,6 @@ static c1_status write_frame(const uint8_t *frame,
             frame_written = false;
             write_error = errno;
         }
-    }
-
-    if (frame_written && request_refresh) {
-        refresh_requested = write_refresh(&refresh_error);
     }
 
     if (frame_written) {

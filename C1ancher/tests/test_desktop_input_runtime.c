@@ -214,6 +214,96 @@ static void test_physical_editor(void)
     state = runtime_editor(); state.lock_text_draft[0] = 0; state.lock_text_cursor = 0;
     physical_key(&state, &policy, KEY_OK, false);
     assert(state.page == C1_UI_PAGE_LOCK_TEXT && state.wifi_notice[0] && !save_calls);
+
+    /* Back while visibly composing cancels pinyin without discarding the draft. */
+    state = runtime_editor(); server = fake_input_service();
+    physical_key(&state, &policy, KEY_N, false);
+    assert(wire_request(server).keysym == 'n');
+    wire_reply(server, &state, &policy, ready | C1_IME_COMPOSING | C1_IME_CONSUMED, "n", "", 2U);
+    physical_key(&state, &policy, KEY_BACK, false);
+    assert(state.page == C1_UI_PAGE_LOCK_TEXT && !strcmp(state.lock_text_draft, "AB"));
+    assert(wire_request(server).keysym == C1_IME_KEY_ESCAPE);
+    wire_reply(server, &state, &policy, ready | C1_IME_CONSUMED, "", "", 0U);
+    assert(state.page == C1_UI_PAGE_LOCK_TEXT && !input_view.preedit[0] && !strcmp(state.lock_text_draft, "AB"));
+    /* Now that composition is cleared, Back exits lock text as usual. */
+    physical_key(&state, &policy, KEY_BACK, false);
+    assert(state.page == C1_UI_PAGE_SETTINGS && !save_calls);
+    close(server);
+
+    /* Bug 1: transport/protocol failure clears stale input_view so Lock Text
+     * can dismiss the error banner and save instead of deadlocking forever. */
+    state = runtime_editor(); server = fake_input_service();
+    physical_key(&state, &policy, KEY_N, false);
+    assert(wire_request(server).keysym == 'n');
+    wire_reply(server, &state, &policy, ready | C1_IME_COMPOSING | C1_IME_CONSUMED, "n", "", 2U);
+    assert(input_view.preedit[0] && input_view.candidate_count == 2U);
+    {
+        struct c1_ime_response err = {.status = C1_IME_STATUS_BAD_REQUEST, .flags = C1_IME_READY};
+        assert(deliver_input(&state, &policy, NULL, NULL, &err) == C1_STATUS_OK);
+    }
+    assert(desktop_input.failed && desktop_input.client.fd < 0);
+    assert(!input_view.preedit[0] && !input_view.candidate_count && !input_view.flags);
+    /* First confirm dismisses the error banner safely without saving yet. */
+    physical_key(&state, &policy, KEY_OK, false);
+    assert(state.page == C1_UI_PAGE_LOCK_TEXT && !desktop_input.failed && !save_calls);
+    /* Second confirm saves the draft cleanly. */
+    physical_key(&state, &policy, KEY_OK, false);
+    assert(state.page == C1_UI_PAGE_SETTINGS && save_calls == 1U && !strcmp(saved_preferences.lock_text, "AB"));
+    close(server);
+
+    /* Typing ASCII in English fallback also clears a failed IME banner. */
+    state = runtime_editor();
+    desktop_input.failed = true;
+    physical_key(&state, &policy, KEY_Z, false);
+    assert(!desktop_input.failed && !strcmp(state.lock_text_draft, "AzB"));
+
+    /* Bug 4: C1_IME_STATUS_LIMIT with READY|CONSUMED keeps composition alive. */
+    state = runtime_editor(); server = fake_input_service();
+    {
+        struct c1_ime_response lim = {
+            .status = C1_IME_STATUS_LIMIT,
+            .flags = ready | C1_IME_COMPOSING | C1_IME_CONSUMED,
+            .candidate_count = 1U
+        };
+        strcpy(lim.preedit, "nihao");
+        strcpy(lim.candidates[0], "你好");
+        assert(deliver_input(&state, &policy, NULL, NULL, &lim) == C1_STATUS_OK);
+        assert(!desktop_input.failed && desktop_input.client.fd >= 0);
+        assert(input_view.status == C1_IME_STATUS_LIMIT && !strcmp(input_view.preedit, "nihao"));
+    }
+    c1_input_method_close(&desktop_input);
+    close(server);
+
+    /* Bug 5: Entering LOCK_TEXT or TERMINAL resets keyboard_layer to LOWER. */
+    {
+        c1_ui_state nav = c1_ui_initial_state();
+        nav.page = C1_UI_PAGE_SETTINGS;
+        nav.selection = C1_SETTING_LOCK_TEXT;
+        nav.keyboard_layer = C1_UI_KEYBOARD_SYMBOLS;
+        c1_ui_transition t = c1_ui_step(nav, C1_UI_EVENT_ENTER, NULL);
+        assert(t.state.page == C1_UI_PAGE_LOCK_TEXT && t.state.keyboard_layer == C1_UI_KEYBOARD_LOWER);
+
+        nav = c1_ui_initial_state();
+        nav.selection = 1U; /* Terminal */
+        nav.keyboard_layer = C1_UI_KEYBOARD_UPPER;
+        t = c1_ui_step(nav, C1_UI_EVENT_ENTER, NULL);
+        assert(t.state.page == C1_UI_PAGE_TERMINAL && t.state.keyboard_layer == C1_UI_KEYBOARD_LOWER);
+    }
+
+    /* Bug 6: Terminal KEY_OK bare tap commits while OK+key remains Ctrl chord. */
+    {
+        c1_ui_control_key ck = {0};
+        assert(!control_key_event(&ck, KEY_OK, 1) && ck.pressed);
+        assert(control_key_event(&ck, KEY_OK, 0) && !ck.pressed); /* Bare tap */
+        assert(!control_key_event(&ck, KEY_OK, 1) && ck.pressed);
+        assert(!control_key_event(&ck, KEY_C, 1) && ck.pressed && ck.chord_used);
+        assert(!control_key_event(&ck, KEY_C, 0));
+        assert(!control_key_event(&ck, KEY_OK, 0) && !ck.pressed); /* Chord, not tap */
+        assert(!control_key_event(&ck, KEY_OK, 1));
+        assert(!control_key_event(&ck, KEY_OK, 2));
+        assert(!control_key_event(&ck, KEY_OK, 0)); /* Repeat, not tap */
+    }
+
     c1_input_method_close(&desktop_input);
     memset(&input_view, 0, sizeof(input_view));
 }

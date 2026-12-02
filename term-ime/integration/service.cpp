@@ -45,31 +45,82 @@ bool private_directory(const std::string& path) {
     return true;
 }
 
+bool socket_is_stale(const std::string& socket_path) {
+    sockaddr_un address {};
+    if (socket_path.size() >= sizeof(address.sun_path)) return false;
+    address.sun_family = AF_UNIX;
+    std::memcpy(address.sun_path, socket_path.c_str(), socket_path.size() + 1);
+    Fd probe(socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
+    if (probe.value < 0) return false;
+    const int rc = connect(probe.value, reinterpret_cast<sockaddr*>(&address),
+                           static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + socket_path.size() + 1));
+    if (rc == 0) return false;
+    // Only ECONNREFUSED proves the kernel has no live listener bound to this
+    // Unix socket. EPROTOTYPE indicates a live listener of another type.
+    return errno == ECONNREFUSED;
+}
+
 struct SocketOwner {
+    Fd lock;
     Fd listener;
     std::string path;
     dev_t device = 0;
     ino_t inode = 0;
     ~SocketOwner() {
         struct stat st {};
-        // Never unlink an existing/foreign/replaced socket. SIGKILL may leave a
-        // stale socket; manual removal after verifying no live owner is required.
         if (inode && lstat(path.c_str(), &st) == 0 && S_ISSOCK(st.st_mode) &&
             st.st_uid == geteuid() && st.st_dev == device && st.st_ino == inode)
             unlink(path.c_str());
     }
     bool bind_socket(const std::string& socket_path) {
         sockaddr_un address {};
+        const std::filesystem::path target(socket_path);
+        const std::string parent = target.parent_path().string();
+        const std::string base = target.filename().string();
         if (socket_path.size() >= sizeof(address.sun_path) ||
-            !private_directory(std::filesystem::path(socket_path).parent_path().string())) return false;
+            base.empty() || base == "." || base == ".." || base[0] == '.' ||
+            !private_directory(parent)) {
+            if (!errno) errno = EINVAL;
+            return false;
+        }
+        // Serialize stale-socket recovery and duplicate starts per socket path
+        // inside the private 0700 directory. The lock is released automatically
+        // by the kernel if this process dies (e.g. SIGKILL / OOM kill).
+        const std::string lock_path = parent + "/." + base + ".lock";
+        lock.reset(open(lock_path.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600));
+        struct stat lock_st {};
+        if (lock.value < 0 || fstat(lock.value, &lock_st) < 0) return false;
+        if (!S_ISREG(lock_st.st_mode) || lock_st.st_uid != geteuid() ||
+            (lock_st.st_mode & 07777) != 0600 || lock_st.st_nlink != 1) {
+            errno = EACCES;
+            return false;
+        }
+        if (flock(lock.value, LOCK_EX | LOCK_NB) < 0) return false;
+
         listener.reset(socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
         if (listener.value < 0) return false;
         address.sun_family = AF_UNIX;
         std::memcpy(address.sun_path, socket_path.c_str(), socket_path.size() + 1);
-        // No pre-bind unlink, including stale sockets. bind is the atomic
-        // exclusion operation against a concurrently starting second process.
-        if (bind(listener.value, reinterpret_cast<sockaddr*>(&address),
-                 static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + socket_path.size() + 1)) < 0) return false;
+        const auto addr_len =
+            static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + socket_path.size() + 1);
+        if (bind(listener.value, reinterpret_cast<sockaddr*>(&address), addr_len) < 0) {
+            if (errno != EADDRINUSE) return false;
+            struct stat existing {};
+            if (lstat(socket_path.c_str(), &existing) != 0 || !S_ISSOCK(existing.st_mode) ||
+                existing.st_uid != geteuid() || !socket_is_stale(socket_path)) {
+                errno = EADDRINUSE;
+                return false;
+            }
+            struct stat recheck {};
+            if (lstat(socket_path.c_str(), &recheck) != 0 || !S_ISSOCK(recheck.st_mode) ||
+                recheck.st_dev != existing.st_dev || recheck.st_ino != existing.st_ino ||
+                unlink(socket_path.c_str()) != 0) {
+                errno = EADDRINUSE;
+                return false;
+            }
+            if (bind(listener.value, reinterpret_cast<sockaddr*>(&address), addr_len) < 0)
+                return false;
+        }
         path = socket_path;
         struct stat st {};
         if (lstat(path.c_str(), &st) < 0) return false;
@@ -229,11 +280,35 @@ class Session {
             if (composing) { ime_.backspace(); consumed = true; if (input_steps_) --input_steps_; }
             return;
         }
+        if (request.modifiers & C1_IME_MOD_CONTROL) {
+            if (!composing) return;
+            if (key == 'c' || key == 'C' || key == 'g' || key == 'G') {
+                clear();
+                consumed = true;
+                return;
+            }
+            // Keep Rime's key_binder from silently moving internal cursor/page
+            // out of sync with the client's local highlight state.
+            consumed = true;
+            return;
+        }
         if (!request.modifiers && composing) {
             if (key == C1_IME_KEY_SPACE || key == C1_IME_KEY_RETURN || (key >= '1' && key <= '5')) {
                 const int index = key >= '1' && key <= '5' ? static_cast<int>(key - '1') : 0;
-                if (static_cast<size_t>(index) < ime_.candidates().size()) {
+                const auto candidates = ime_.candidates();
+                if (static_cast<size_t>(index) < candidates.size()) {
                     commit = encode(ime_.select(index)); consumed = true; return;
+                }
+                if (key == C1_IME_KEY_RETURN && candidates.empty()) {
+                    const std::string fallback = ime_.buffer();
+                    consumed = ime_.process_key(static_cast<int>(key), 0);
+                    commit = encode(ime_.take_commit());
+                    if (!consumed && !fallback.empty()) {
+                        commit = fallback;
+                        clear();
+                        consumed = true;
+                    }
+                    return;
                 }
             }
             // Hidden slots never select candidates the caller cannot display.
@@ -336,10 +411,6 @@ int main(int argc, char** argv) {
     struct sigaction action {};
     action.sa_handler = stop_handler; sigemptyset(&action.sa_mask);
     sigaction(SIGTERM, &action, nullptr); sigaction(SIGINT, &action, nullptr);
-    Fd data_lock;
-    SocketOwner socket;
-    if (!socket.bind_socket(socket_path)) { std::perror("Secure socket bind failed (existing sockets are never removed)"); return 1; }
-    if (!prepare_user_data(user_data, data_lock)) { std::perror("Dedicated private user-data preparation failed"); return 1; }
     struct stat st {};
     if (stat((shared_data + "/luna_pinyin_simp.schema.yaml").c_str(), &st) < 0 || !S_ISREG(st.st_mode)) {
         std::fprintf(stderr, "Shared data lacks luna_pinyin_simp.schema.yaml\n"); return 1;
@@ -362,6 +433,10 @@ int main(int argc, char** argv) {
             }
         }
     }
+    Fd data_lock;
+    SocketOwner socket;
+    if (!prepare_user_data(user_data, data_lock)) { std::perror("Dedicated private user-data preparation failed"); return 1; }
+    if (!socket.bind_socket(socket_path)) { std::perror("Secure socket bind failed"); return 1; }
     // Exactly one RimeIme for the entire process. Deployment blocks this child,
     // never the calling desktop. No client request reaches Rime until ready.
     RimeIme ime(shared_data, user_data);
