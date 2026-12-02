@@ -40,8 +40,8 @@ def receive(sock, op, seq, expected_keysym=0):
     assert pos == len(data)
     return flags, status, preedit, commit, candidates
 
-def request(sock, op, seq, keysym=0, value=0):
-    sock.send(packet(op, seq, keysym=keysym, value=value))
+def request(sock, op, seq, keysym=0, modifiers=0, value=0):
+    sock.send(packet(op, seq, keysym=keysym, modifiers=modifiers, value=value))
     return receive(sock, op, seq, expected_keysym=keysym)
 
 def wait_for_socket(path, process):
@@ -139,12 +139,32 @@ def run(args):
             active.settimeout(10)
             active.connect(str(path))
             sequence = 0
-            def call(op, keysym=0, value=0):
+            def call(op, keysym=0, modifiers=0, value=0):
                 nonlocal sequence
                 sequence += 1
-                return request(active, op, sequence, keysym=keysym, value=value)
+                return request(active, op, sequence, keysym=keysym, modifiers=modifiers, value=value)
             call(OP_STATUS)
             call(OP_MODE, value=1)
+            _, _, _, _, page_one = call(OP_KEY, keysym=ord('n'))
+            assert len(page_one) == 5
+            # Ctrl+P/N/V while composing must not desync Rime page from frontend highlight.
+            flags, _, preedit, _, after_ctrl = call(OP_KEY, keysym=ord('v'), modifiers=4)
+            assert flags & CONSUMED and preedit and after_ctrl == page_one
+            flags, _, preedit, _, after_ctrl = call(OP_KEY, keysym=ord('n'), modifiers=4)
+            assert flags & CONSUMED and preedit and after_ctrl == page_one
+            # Ctrl+C while composing cancels cleanly; Ctrl+C while idle stays unconsumed.
+            flags, _, preedit, commit, _ = call(OP_KEY, keysym=ord('c'), modifiers=4)
+            assert flags & CONSUMED and not preedit and not commit
+            flags, _, preedit, commit, _ = call(OP_KEY, keysym=ord('c'), modifiers=4)
+            assert not (flags & CONSUMED) and not preedit and not commit
+            # Return commits raw ASCII preedit when there are zero candidates.
+            for c in 'qv': call(OP_KEY, keysym=ord(c))
+            flags, _, preedit, commit, cands = call(OP_KEY, keysym=ord('v'))
+            if preedit and not cands:
+                flags, _, preedit, commit, _ = call(OP_KEY, keysym=0xff0d)
+                assert flags & CONSUMED and not preedit and commit == 'qvv'
+            else:
+                call(OP_CANCEL)
             _, _, _, _, page_one = call(OP_KEY, keysym=ord('n'))
             assert len(page_one) == 5
             _, _, _, _, page_two = call(OP_PAGE, value=1)
@@ -201,6 +221,42 @@ def run(args):
             if service.returncode not in (0, -signal.SIGTERM):
                 raise RuntimeError(service.stderr.read())
         assert not path.exists(), 'service did not remove its own socket'
+
+        # Recover automatically from a stale socket left behind after SIGKILL/OOM.
+        killed = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            wait_for_socket(path, killed)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as c:
+                c.settimeout(30); c.connect(str(path))
+                assert request(c, OP_STATUS, 1)[0] & READY
+            killed.kill()
+            killed.wait(timeout=10)
+        finally:
+            if killed.poll() is None:
+                killed.kill(); killed.wait(timeout=10)
+        assert path.exists(), 'SIGKILL must leave a stale socket for recovery testing'
+        recovered = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            deadline = time.monotonic() + 30
+            while True:
+                if recovered.poll() is not None:
+                    raise RuntimeError(f"recovery failed: {recovered.stderr.read()}")
+                try:
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as c:
+                        c.settimeout(30); c.connect(str(path))
+                        flags, _, _, _, _ = request(c, OP_STATUS, 1)
+                        assert flags & READY
+                        break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("recovered service did not become reachable")
+                    time.sleep(.05)
+        finally:
+            if recovered.poll() is None:
+                recovered.send_signal(signal.SIGTERM)
+                try: recovered.wait(timeout=10)
+                except subprocess.TimeoutExpired: recovered.kill(); recovered.wait()
+        assert recovered.returncode == 0 and not path.exists()
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()

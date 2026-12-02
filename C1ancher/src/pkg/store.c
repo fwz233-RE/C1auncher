@@ -1224,11 +1224,16 @@ static int launch_locked(const char *id, char *const extra_argv[],
         return -1;
     }
     if (strcmp(launch_mode, "direct") == 0) {
+        char fd_text[32];
         lease_descriptor = c1_app_lease_acquire();
         if (lease_descriptor < 0) {
             c1pkg_set_error(error, error_size, "acquire direct-I/O hardware lease: %s", strerror(errno));
             return -1;
         }
+        (void)snprintf(fd_text, sizeof(fd_text), "%d", lease_descriptor);
+        (void)setenv("C1_APP_LEASE_FD", fd_text, 1);
+    } else {
+        (void)unsetenv("C1_APP_LEASE_FD");
     }
     if (!c1_app_lease_write_mode(launch_mode) || chdir(version_root) != 0) {
         int error_number = errno;

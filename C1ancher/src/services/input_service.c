@@ -1,6 +1,7 @@
 #define _XOPEN_SOURCE 700
 #define _POSIX_C_SOURCE 200809L
 #include "services/input_service.h"
+#include "ime/ime_bundle.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -33,11 +34,39 @@ void c1_input_service_init(c1_input_service *service)
         .shared_data_path = C1_INPUT_SERVICE_DEFAULT_SHARED_DATA,
         .user_data_path = C1_INPUT_SERVICE_DEFAULT_USER_DATA,
         .package_root = C1_INPUT_SERVICE_PACKAGE_ROOT,
+        .runtime_root = C1_INPUT_SERVICE_RUNTIME_ROOT,
+        .use_embedded_bundle = c1_ime_bundle_embedded(),
         .prebuilt_only = true,
         .stop_grace_ms = C1_INPUT_SERVICE_STOP_GRACE_MS,
         .state = C1_INPUT_SERVICE_IDLE,
         .pid = -1
     };
+}
+
+static int64_t backoff_delay_ms(unsigned int failures)
+{
+    if (failures <= 1U) return 2000;
+    if (failures == 2U) return 5000;
+    if (failures == 3U) return 15000;
+    return 30000;
+}
+
+static void schedule_retry(c1_input_service *service, int64_t now)
+{
+    if (service->failure_count < 10U) ++service->failure_count;
+    service->next_retry_ms = now >= 0 ? now + backoff_delay_ms(service->failure_count) : 0;
+}
+
+static bool storage_is_mounted(void)
+{
+    struct stat system_st, storage_st;
+    return stat("/", &system_st) == 0 && lstat("/storage", &storage_st) == 0 &&
+           S_ISDIR(storage_st.st_mode) && system_st.st_dev != storage_st.st_dev;
+}
+
+static bool path_under_storage(const char *path)
+{
+    return path != NULL && (strcmp(path, "/storage") == 0 || strncmp(path, "/storage/", 9U) == 0);
 }
 
 static void prepare_child(pid_t parent)
@@ -152,37 +181,58 @@ c1_input_service_state c1_input_service_start(c1_input_service *service)
 {
     struct stat info;
     pid_t parent, child;
+    bool explicit_override, use_bundle;
     if (service == NULL) return C1_INPUT_SERVICE_FAILED;
     if (service->state != C1_INPUT_SERVICE_IDLE) return service->state;
-    if (!valid_path(service->exe_path) || !valid_path(service->socket_path) ||
-        !valid_path(service->shared_data_path) || !valid_path(service->user_data_path)) {
-        service->last_error = EINVAL;
-        service->state = C1_INPUT_SERVICE_FAILED;
-        return service->state;
-    }
-    if (service->package_root && !strcmp(service->package_root, C1_INPUT_SERVICE_PACKAGE_ROOT)) {
-        struct stat system, storage;
-        if (stat("/", &system) != 0 || lstat("/storage", &storage) != 0 ||
-            !S_ISDIR(storage.st_mode) || system.st_dev == storage.st_dev) {
-            service->last_error = ENODEV;
-            service->state = C1_INPUT_SERVICE_UNAVAILABLE;
+    explicit_override = service->package_root == NULL && service->exe_path != NULL &&
+                        strcmp(service->exe_path, C1_INPUT_SERVICE_DEFAULT_EXE) != 0;
+    use_bundle = service->use_embedded_bundle && c1_ime_bundle_embedded() &&
+                 valid_path(service->runtime_root) && !explicit_override;
+
+    if (use_bundle) {
+        if (!valid_path(service->socket_path) || !valid_path(service->user_data_path)) {
+            service->last_error = EINVAL;
+            service->state = C1_INPUT_SERVICE_FAILED;
             return service->state;
         }
-    }
-    if (stat(service->exe_path, &info) != 0) {
-        service->last_error = errno;
-        service->state = C1_INPUT_SERVICE_UNAVAILABLE;
-        return service->state;
-    }
-    if (!S_ISREG(info.st_mode)) {
-        service->last_error = EACCES;
-        service->state = C1_INPUT_SERVICE_UNAVAILABLE;
-        return service->state;
-    }
-    if (access(service->exe_path, X_OK) != 0) {
-        service->last_error = errno;
-        service->state = C1_INPUT_SERVICE_UNAVAILABLE;
-        return service->state;
+        if (path_under_storage(service->runtime_root) && !storage_is_mounted()) {
+            service->last_error = ENODEV;
+            service->state = C1_INPUT_SERVICE_UNAVAILABLE;
+            schedule_retry(service, monotonic_ms());
+            return service->state;
+        }
+    } else {
+        if (!valid_path(service->exe_path) || !valid_path(service->socket_path) ||
+            !valid_path(service->shared_data_path) || !valid_path(service->user_data_path)) {
+            service->last_error = EINVAL;
+            service->state = C1_INPUT_SERVICE_FAILED;
+            return service->state;
+        }
+        if (service->package_root && !strcmp(service->package_root, C1_INPUT_SERVICE_PACKAGE_ROOT) &&
+            !storage_is_mounted()) {
+            service->last_error = ENODEV;
+            service->state = C1_INPUT_SERVICE_UNAVAILABLE;
+            schedule_retry(service, monotonic_ms());
+            return service->state;
+        }
+        if (stat(service->exe_path, &info) != 0) {
+            service->last_error = errno;
+            service->state = C1_INPUT_SERVICE_UNAVAILABLE;
+            schedule_retry(service, monotonic_ms());
+            return service->state;
+        }
+        if (!S_ISREG(info.st_mode)) {
+            service->last_error = EACCES;
+            service->state = C1_INPUT_SERVICE_UNAVAILABLE;
+            schedule_retry(service, monotonic_ms());
+            return service->state;
+        }
+        if (access(service->exe_path, X_OK) != 0) {
+            service->last_error = errno;
+            service->state = C1_INPUT_SERVICE_UNAVAILABLE;
+            schedule_retry(service, monotonic_ms());
+            return service->state;
+        }
     }
     parent = getpid();
     child = fork();
@@ -192,7 +242,24 @@ c1_input_service_state c1_input_service_start(c1_input_service *service)
         const struct rlimit no_core_dump = {0, 0};
         prepare_child(parent);
         if (setrlimit(RLIMIT_CORE, &no_core_dump) != 0) _exit(126);
-        if (service->package_root) {
+        if (use_bundle) {
+            c1_ime_bundle_config cfg = {
+                .runtime_root = service->runtime_root,
+                .require_storage_mount = path_under_storage(service->runtime_root),
+                .require_prebuilt_files = service->prebuilt_only
+            };
+            if (c1_ime_bundle_prepare(&cfg, exe, sizeof(exe), shared, sizeof(shared), NULL, 0U)) {
+                program = exe;
+                data = shared;
+            } else if (service->package_root &&
+                       c1_input_service_package_paths(service->package_root, exe, sizeof(exe),
+                                                      shared, sizeof(shared))) {
+                program = exe;
+                data = shared;
+            } else {
+                _exit(126);
+            }
+        } else if (service->package_root) {
             if (!c1_input_service_package_paths(service->package_root, exe, sizeof(exe),
                                                 shared, sizeof(shared))) _exit(126);
             program = exe;
@@ -209,10 +276,15 @@ c1_input_service_state c1_input_service_start(c1_input_service *service)
     if (child < 0) {
         service->last_error = errno;
         service->state = C1_INPUT_SERVICE_FAILED;
+        schedule_retry(service, monotonic_ms());
         return service->state;
     }
     service->pid = child;
     service->state = C1_INPUT_SERVICE_RUNNING;
+    service->started_at_ms = monotonic_ms();
+    service->wait_status = 0;
+    service->wait_status_valid = false;
+    service->kill_sent = false;
     return service->state;
 }
 
@@ -226,16 +298,24 @@ static bool child_owned(c1_input_service *service)
     result = waitpid(service->pid, &status, WNOHANG);
     if (result == 0) return true;
     if (result == service->pid) {
+        bool stopping = service->state == C1_INPUT_SERVICE_STOPPING;
         service->pid = -1;
         service->wait_status = status;
         service->wait_status_valid = true;
-        service->state = service->state == C1_INPUT_SERVICE_STOPPING
-                             ? C1_INPUT_SERVICE_STOPPED : C1_INPUT_SERVICE_FAILED;
+        service->state = stopping ? C1_INPUT_SERVICE_STOPPED : C1_INPUT_SERVICE_FAILED;
+        if (!stopping) {
+            int64_t now = monotonic_ms();
+            if (now >= 0 && service->started_at_ms > 0 && now - service->started_at_ms >= 30000) {
+                service->failure_count = 0U;
+            }
+            schedule_retry(service, now);
+        }
     } else if (result < 0) {
         service->last_error = errno;
         if (errno == ECHILD) {
             service->pid = -1;
             service->state = C1_INPUT_SERVICE_FAILED;
+            schedule_retry(service, monotonic_ms());
         }
     }
     return false;
@@ -255,6 +335,52 @@ c1_input_service_state c1_input_service_poll(c1_input_service *service)
         else service->kill_sent = true;
     }
     return service->state;
+}
+
+static c1_input_service_state restart_if_recoverable(c1_input_service *service)
+{
+    if (service->pid > 0) return service->state;
+    if (service->state != C1_INPUT_SERVICE_FAILED &&
+        service->state != C1_INPUT_SERVICE_UNAVAILABLE) {
+        return service->state;
+    }
+    if (service->state == C1_INPUT_SERVICE_FAILED && service->last_error == EINVAL) {
+        return service->state;
+    }
+    service->state = C1_INPUT_SERVICE_IDLE;
+    service->last_error = 0;
+    service->wait_status = 0;
+    service->wait_status_valid = false;
+    service->kill_sent = false;
+    return c1_input_service_start(service);
+}
+
+c1_input_service_state c1_input_service_recover(c1_input_service *service, int64_t now_ms)
+{
+    if (service == NULL) return C1_INPUT_SERVICE_FAILED;
+    (void)c1_input_service_poll(service);
+    if (service->state != C1_INPUT_SERVICE_FAILED &&
+        service->state != C1_INPUT_SERVICE_UNAVAILABLE) {
+        return service->state;
+    }
+    if (now_ms < service->next_retry_ms) return service->state;
+    return restart_if_recoverable(service);
+}
+
+c1_input_service_state c1_input_service_retry_now(c1_input_service *service, int64_t now_ms)
+{
+    if (service == NULL) return C1_INPUT_SERVICE_FAILED;
+    (void)c1_input_service_poll(service);
+    if (service->state != C1_INPUT_SERVICE_FAILED &&
+        service->state != C1_INPUT_SERVICE_UNAVAILABLE) {
+        return service->state;
+    }
+    if (service->last_manual_retry_ms > 0 && now_ms < service->last_manual_retry_ms + 1000) {
+        return service->state;
+    }
+    service->last_manual_retry_ms = now_ms;
+    service->next_retry_ms = now_ms;
+    return restart_if_recoverable(service);
 }
 
 c1_input_service_state c1_input_service_stop(c1_input_service *service)

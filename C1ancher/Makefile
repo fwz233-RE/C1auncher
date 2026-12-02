@@ -42,6 +42,7 @@ SOURCES := \
 	src/services/desktop_data.c \
 	src/services/desktop_jobs.c \
 	src/ui/input_method.c \
+	src/ui/ime_layout.c \
 	src/ui/canvas.c \
 	src/ui/render.c \
 	src/pkg/text.c \
@@ -53,6 +54,8 @@ SOURCES := \
 	src/services/battery.c \
 	src/services/time_sync.c \
 	src/services/input_service.c \
+	src/ime/ime_bundle.c \
+	src/ime/ime_cli.c \
 	src/platform/liveness.c \
 	src/platform/shutdown.c \
 	src/hal/linux/power.c \
@@ -68,7 +71,11 @@ SOURCES := \
 	src/platform/update_request.c \
 	src/platform/update_health.c \
 	src/update/state.c \
-	src/security/secure_file.c
+	src/security/secure_file.c \
+	src/security/sha256.c \
+	src/epd/engine.c \
+	src/epd/hw.c \
+	src/epd/cli.c
 
 TSM_SOURCES := \
 	third_party/libtsm/src/tsm/tsm-render.c \
@@ -91,6 +98,7 @@ HOST_TEST_SOURCES := \
 	src/services/desktop_data.c \
 	src/services/desktop_jobs.c \
 	src/ui/input_method.c \
+	src/ui/ime_layout.c \
 	src/ui/canvas.c \
 	src/ui/render.c \
 	src/pkg/text.c \
@@ -102,6 +110,8 @@ HOST_TEST_SOURCES := \
 	src/services/battery.c \
 	src/services/time_sync.c \
 	src/services/input_service.c \
+	src/ime/ime_bundle.c \
+	src/ime/ime_cli.c \
 	src/platform/liveness.c \
 	src/platform/shutdown.c \
 	src/hal/linux/led.c \
@@ -109,7 +119,8 @@ HOST_TEST_SOURCES := \
 	src/platform/update_request.c \
 	src/platform/update_health.c \
 	src/update/state.c \
-	src/security/secure_file.c
+	src/security/secure_file.c \
+	src/security/sha256.c
 
 LAUNCHER_SOURCES := \
 	src/launcher/main.c \
@@ -146,6 +157,7 @@ PKG_SOURCES := \
 	src/pkg/tui.c \
 	src/pkg/gui.c \
 	src/ui/input_method.c \
+	src/ui/ime_layout.c \
 	src/pkg/text.c \
 	src/pkg/tui_model.c \
 	src/pkg/util.c \
@@ -216,7 +228,7 @@ HOST_UPDATE_SIGN_SOURCES := \
 	third_party/ed25519/sign.c
 
 IME_DIR := ../term-ime/integration
-TARGET_OBJECTS := $(BUILD_DIR)/target/ime-client.o $(addprefix $(BUILD_DIR)/target/,$(SOURCES:.c=.o))
+TARGET_OBJECTS := $(BUILD_DIR)/target/ime-client.o $(BUILD_DIR)/target/src/ime/ime_bundle_blob.o $(addprefix $(BUILD_DIR)/target/,$(SOURCES:.c=.o))
 TARGET_TSM_OBJECTS := $(addprefix $(BUILD_DIR)/target/,$(TSM_SOURCES:.c=.o))
 HOST_TEST_OBJECTS := $(BUILD_DIR)/host/ime-client.o $(addprefix $(BUILD_DIR)/host/,$(HOST_TEST_SOURCES:.c=.o))
 HOST_TSM_OBJECTS := $(addprefix $(BUILD_DIR)/host/,$(TSM_SOURCES:.c=.o))
@@ -270,6 +282,54 @@ $(IDLE_HOST_CONSUMERS): $(BUILD_DIR)/host/terminal-idle-image.h
 terminal-idle-bundle-test: $(TARGET) $(BUILD_DIR)/host/terminal-idle-image.h
 	python3 tests/test_terminal_idle_bundle.py --build-dir $(abspath $(BUILD_DIR))
 
+# Built-in Chinese IME bundle: embedded into C1ancher .rodata via .incbin
+# so standard 4-component core OTA delivers Chinese IME without a fifth component.
+C1_IME_PAYLOAD_DIR ?= ../.c1-ime-runtime/payload
+C1_IME_BUNDLE ?= auto
+ifeq ($(C1_IME_BUNDLE),auto)
+IME_BUNDLE_ACTIVE := $(if $(wildcard $(C1_IME_PAYLOAD_DIR)/bin/c1-ime-service),1,0)
+else
+IME_BUNDLE_ACTIVE := $(C1_IME_BUNDLE)
+endif
+IME_BUNDLE_ARCHIVE := $(BUILD_DIR)/target/ime-bundle.tar.gz
+IME_BUNDLE_META := $(BUILD_DIR)/target/ime-bundle-meta.h
+
+ifeq ($(IME_BUNDLE_ACTIVE),1)
+IME_PAYLOAD_DEPS := $(wildcard $(C1_IME_PAYLOAD_DIR)/bin/c1-ime-service \
+	$(C1_IME_PAYLOAD_DIR)/share/rime-data/*.yaml \
+	$(C1_IME_PAYLOAD_DIR)/share/rime-data/build/* \
+	$(C1_IME_PAYLOAD_DIR)/share/rime-data/opencc/* \
+	$(C1_IME_PAYLOAD_DIR)/NOTICE.txt)
+$(IME_BUNDLE_ARCHIVE): $(IME_PAYLOAD_DEPS) scripts/pack-ime-bundle.py
+	@mkdir -p $(dir $@)
+	python3 scripts/pack-ime-bundle.py \
+		--payload "$(C1_IME_PAYLOAD_DIR)" \
+		--out-archive "$(IME_BUNDLE_ARCHIVE)" \
+		--out-meta "$(IME_BUNDLE_META)" \
+		--strip "$(STRIP)" \
+		--readelf "$(READELF)"
+$(IME_BUNDLE_META): $(IME_BUNDLE_ARCHIVE)
+	@test -f $@
+$(BUILD_DIR)/target/src/ime/ime_bundle.o: private CPPFLAGS += -DC1_IME_BUNDLE_META_HEADER=\"$(abspath $(IME_BUNDLE_META))\"
+$(BUILD_DIR)/target/src/ime/ime_bundle.o: $(IME_BUNDLE_META)
+$(BUILD_DIR)/target/src/ime/ime_bundle_blob.o: src/ime/ime_bundle_blob.S $(IME_BUNDLE_ARCHIVE)
+	@mkdir -p $(dir $@)
+	$(CC) $(TARGET_CFLAGS) -DC1_IME_BUNDLE_ARCHIVE_PATH=\"$(abspath $(IME_BUNDLE_ARCHIVE))\" -c $< -o $@
+else
+$(IME_BUNDLE_ARCHIVE): scripts/pack-ime-bundle.py
+	@mkdir -p $(dir $@)
+	python3 scripts/pack-ime-bundle.py --empty \
+		--out-archive "$(IME_BUNDLE_ARCHIVE)" \
+		--out-meta "$(IME_BUNDLE_META)"
+$(IME_BUNDLE_META): $(IME_BUNDLE_ARCHIVE)
+	@test -f $@
+$(BUILD_DIR)/target/src/ime/ime_bundle.o: private CPPFLAGS += -DC1_IME_BUNDLE_META_HEADER=\"$(abspath $(IME_BUNDLE_META))\"
+$(BUILD_DIR)/target/src/ime/ime_bundle.o: $(IME_BUNDLE_META)
+$(BUILD_DIR)/target/src/ime/ime_bundle_blob.o: src/ime/ime_bundle_blob.S
+	@mkdir -p $(dir $@)
+	$(CC) $(TARGET_CFLAGS) -c $< -o $@
+endif
+
 .DEFAULT_GOAL := all
 
 .PHONY: all clean verify host-test host-update-tests
@@ -288,14 +348,40 @@ PROJECT_HEADERS := VERSION $(wildcard src/*.h src/*/*.h src/*/*/*.h $(IME_DIR)/*
 $(sort $(TARGET_OBJECTS) $(HOST_TEST_OBJECTS) $(PKG_OBJECTS) $(HOST_PKG_OBJECTS) $(UPDATE_OBJECTS) $(HOST_UPDATE_OBJECTS) $(HOST_UPDATE_TEST_OBJECTS)): $(PROJECT_HEADERS)
 $(LAUNCHER_TARGET) $(HOST_LAUNCHER_TEST) $(HOST_LAUNCHER_CLEANUP_TEST) $(HOST_PKG_TEST) $(HOST_PKG_STORAGE_TEST) $(HOST_PKG_REPO_TEST) $(HOST_PKG_TRANSACTION_TEST) $(HOST_PKG_TUI_TEST) $(HOST_PKG_CONFIG_TEST) $(HOST_PLATFORM_UPDATE_TEST): $(PROJECT_HEADERS)
 
-$(BUILD_DIR)/host-input-service-tests: tests/test_input_service.c src/services/input_service.c $(PROJECT_HEADERS) | $(BUILD_DIR)
-	$(HOST_CC) $(CPPFLAGS) $(COMMON_CFLAGS) tests/test_input_service.c src/services/input_service.c -o $@
+$(BUILD_DIR)/host-input-service-tests: tests/test_input_service.c src/services/input_service.c src/ime/ime_bundle.c src/security/sha256.c src/security/secure_file.c $(PROJECT_HEADERS) | $(BUILD_DIR)
+	$(HOST_CC) $(CPPFLAGS) $(COMMON_CFLAGS) tests/test_input_service.c src/services/input_service.c src/ime/ime_bundle.c src/security/sha256.c src/security/secure_file.c -Wl,--gc-sections -o $@
 
 .PHONY: input-service-test
 input-service-test: $(BUILD_DIR)/host-input-service-tests
 	$(BUILD_DIR)/host-input-service-tests
 
 host-test: input-service-test
+
+$(BUILD_DIR)/host/ime-bundle-fixture.tar.gz: scripts/pack-ime-bundle.py | $(BUILD_DIR)
+	@mkdir -p $(BUILD_DIR)/host/ime-fixture/bin $(BUILD_DIR)/host/ime-fixture/share/rime-data
+	printf '#!/bin/sh\necho bundled-ime-ok\n' > $(BUILD_DIR)/host/ime-fixture/bin/c1-ime-service
+	chmod 755 $(BUILD_DIR)/host/ime-fixture/bin/c1-ime-service
+	printf 'schema_list: []\n' > $(BUILD_DIR)/host/ime-fixture/share/rime-data/default.yaml
+	python3 scripts/pack-ime-bundle.py --allow-host-elf \
+		--payload "$(BUILD_DIR)/host/ime-fixture" \
+		--out-archive "$(BUILD_DIR)/host/ime-bundle-fixture.tar.gz" \
+		--out-meta "$(BUILD_DIR)/host/ime-bundle-fixture-meta.h"
+
+$(BUILD_DIR)/host/ime-bundle-fixture-meta.h: $(BUILD_DIR)/host/ime-bundle-fixture.tar.gz
+	@test -f $@
+
+$(BUILD_DIR)/host/ime-bundle-fixture-blob.o: src/ime/ime_bundle_blob.S $(BUILD_DIR)/host/ime-bundle-fixture.tar.gz
+	@mkdir -p $(dir $@)
+	$(HOST_CC) -DC1_IME_BUNDLE_ARCHIVE_PATH=\"$(abspath $(BUILD_DIR)/host/ime-bundle-fixture.tar.gz)\" -c $< -o $@
+
+$(BUILD_DIR)/host-ime-bundle-tests: tests/test_ime_bundle.c src/ime/ime_bundle.c src/services/input_service.c src/security/sha256.c src/security/secure_file.c $(BUILD_DIR)/host/ime-bundle-fixture-blob.o $(BUILD_DIR)/host/ime-bundle-fixture-meta.h $(PROJECT_HEADERS) | $(BUILD_DIR)
+	$(HOST_CC) $(CPPFLAGS) $(COMMON_CFLAGS) -DC1_IME_BUNDLE_META_HEADER=\"$(abspath $(BUILD_DIR)/host/ime-bundle-fixture-meta.h)\" tests/test_ime_bundle.c src/ime/ime_bundle.c src/services/input_service.c src/security/sha256.c src/security/secure_file.c $(BUILD_DIR)/host/ime-bundle-fixture-blob.o -Wl,--gc-sections -o $@
+
+.PHONY: ime-bundle-test
+ime-bundle-test: $(BUILD_DIR)/host-ime-bundle-tests
+	$(BUILD_DIR)/host-ime-bundle-tests
+
+host-test: ime-bundle-test
 
 .PHONY: desktop-bundle-test
 desktop-bundle-test:
@@ -488,14 +574,14 @@ $(HOST_PKG_CONFIG_TEST): tests/test_pkg_config.c src/pkg/main.c | $(BUILD_DIR)
 $(HOST_PKG_TUI_TEST): tests/test_pkg_tui.c src/pkg/tui.c src/pkg/util.c src/pkg/tui_model.c | $(BUILD_DIR)
 	$(HOST_CC) $(PKG_CPPFLAGS) $(COMMON_CFLAGS) tests/test_pkg_tui.c src/pkg/util.c src/pkg/tui_model.c -o $@
 
-$(BUILD_DIR)/host-pkg-gui-tests: tests/test_pkg_gui.c src/pkg/gui.c src/pkg/metrics.c src/security/sha256.c src/security/secure_file.c src/pkg/desktop.c src/services/desktop_data.c src/ui/preferences.c src/pkg/text.c src/pkg/tui_model.c src/pkg/util.c src/platform/app_lease.c src/ui/input_method.c $(IME_DIR)/c1_ime_client.c $(PROJECT_HEADERS) | $(BUILD_DIR)
-	$(HOST_CC) $(PKG_CPPFLAGS) $(COMMON_CFLAGS) tests/test_pkg_gui.c src/pkg/metrics.c src/security/sha256.c src/security/secure_file.c src/pkg/desktop.c src/services/desktop_data.c src/ui/preferences.c src/pkg/text.c src/pkg/tui_model.c src/pkg/util.c src/platform/app_lease.c src/ui/input_method.c $(IME_DIR)/c1_ime_client.c -o $@
+$(BUILD_DIR)/host-pkg-gui-tests: tests/test_pkg_gui.c src/pkg/gui.c src/pkg/metrics.c src/security/sha256.c src/security/secure_file.c src/pkg/desktop.c src/services/desktop_data.c src/ui/preferences.c src/pkg/text.c src/pkg/tui_model.c src/pkg/util.c src/platform/app_lease.c src/ui/input_method.c src/ui/ime_layout.c $(IME_DIR)/c1_ime_client.c $(PROJECT_HEADERS) | $(BUILD_DIR)
+	$(HOST_CC) $(PKG_CPPFLAGS) $(COMMON_CFLAGS) tests/test_pkg_gui.c src/pkg/metrics.c src/security/sha256.c src/security/secure_file.c src/pkg/desktop.c src/services/desktop_data.c src/ui/preferences.c src/pkg/text.c src/pkg/tui_model.c src/pkg/util.c src/platform/app_lease.c src/ui/input_method.c src/ui/ime_layout.c $(IME_DIR)/c1_ime_client.c -o $@
 
-$(BUILD_DIR)/host-pkg-ime-tests: tests/test_pkg_ime.c tests/test_pkg_gui.c src/pkg/gui.c src/pkg/metrics.c src/security/sha256.c src/security/secure_file.c src/pkg/desktop.c src/services/desktop_data.c src/ui/preferences.c src/pkg/text.c src/pkg/tui_model.c src/pkg/util.c src/platform/app_lease.c src/ui/input_method.c $(IME_DIR)/c1_ime_client.c $(PROJECT_HEADERS) | $(BUILD_DIR)
-	$(HOST_CC) $(PKG_CPPFLAGS) $(COMMON_CFLAGS) tests/test_pkg_ime.c src/pkg/metrics.c src/security/sha256.c src/security/secure_file.c src/pkg/desktop.c src/services/desktop_data.c src/ui/preferences.c src/pkg/text.c src/pkg/tui_model.c src/pkg/util.c src/platform/app_lease.c src/ui/input_method.c $(IME_DIR)/c1_ime_client.c -o $@
+$(BUILD_DIR)/host-pkg-ime-tests: tests/test_pkg_ime.c tests/test_pkg_gui.c src/pkg/gui.c src/pkg/metrics.c src/security/sha256.c src/security/secure_file.c src/pkg/desktop.c src/services/desktop_data.c src/ui/preferences.c src/pkg/text.c src/pkg/tui_model.c src/pkg/util.c src/platform/app_lease.c src/ui/input_method.c src/ui/ime_layout.c $(IME_DIR)/c1_ime_client.c $(PROJECT_HEADERS) | $(BUILD_DIR)
+	$(HOST_CC) $(PKG_CPPFLAGS) $(COMMON_CFLAGS) tests/test_pkg_ime.c src/pkg/metrics.c src/security/sha256.c src/security/secure_file.c src/pkg/desktop.c src/services/desktop_data.c src/ui/preferences.c src/pkg/text.c src/pkg/tui_model.c src/pkg/util.c src/platform/app_lease.c src/ui/input_method.c src/ui/ime_layout.c $(IME_DIR)/c1_ime_client.c -o $@
 
-$(BUILD_DIR)/host-desktop-key-bridge-tests: tests/test_pkg_gui.c tests/desktop_key_bridge.c src/hal/linux/ui_runtime.c src/pkg/gui.c src/pkg/metrics.c src/security/sha256.c src/security/secure_file.c src/pkg/desktop.c src/services/desktop_data.c src/ui/preferences.c src/pkg/text.c src/pkg/tui_model.c src/pkg/util.c src/platform/app_lease.c src/ui/input_method.c src/ui/model.c src/ui/terminal_screen.c src/services/terminal.c $(IME_DIR)/c1_ime_client.c $(HOST_TSM_OBJECTS) $(PROJECT_HEADERS) | $(BUILD_DIR)
-	$(HOST_CC) $(CPPFLAGS) $(PKG_CPPFLAGS) $(COMMON_CFLAGS) -D_GNU_SOURCE -DC1_TEST_PHYSICAL_KEYS tests/test_pkg_gui.c tests/desktop_key_bridge.c src/pkg/metrics.c src/security/sha256.c src/security/secure_file.c src/pkg/desktop.c src/services/desktop_data.c src/ui/preferences.c src/pkg/text.c src/pkg/tui_model.c src/pkg/util.c src/platform/app_lease.c src/ui/input_method.c src/ui/model.c src/ui/terminal_screen.c src/services/terminal.c $(IME_DIR)/c1_ime_client.c $(HOST_TSM_OBJECTS) -Wl,--gc-sections -o $@
+$(BUILD_DIR)/host-desktop-key-bridge-tests: tests/test_pkg_gui.c tests/desktop_key_bridge.c src/hal/linux/ui_runtime.c src/pkg/gui.c src/pkg/metrics.c src/security/sha256.c src/security/secure_file.c src/pkg/desktop.c src/services/desktop_data.c src/ui/preferences.c src/pkg/text.c src/pkg/tui_model.c src/pkg/util.c src/platform/app_lease.c src/ui/input_method.c src/ui/ime_layout.c src/ui/model.c src/ui/terminal_screen.c src/services/terminal.c $(IME_DIR)/c1_ime_client.c $(HOST_TSM_OBJECTS) $(PROJECT_HEADERS) | $(BUILD_DIR)
+	$(HOST_CC) $(CPPFLAGS) $(PKG_CPPFLAGS) $(COMMON_CFLAGS) -D_GNU_SOURCE -DC1_TEST_PHYSICAL_KEYS tests/test_pkg_gui.c tests/desktop_key_bridge.c src/pkg/metrics.c src/security/sha256.c src/security/secure_file.c src/pkg/desktop.c src/services/desktop_data.c src/ui/preferences.c src/pkg/text.c src/pkg/tui_model.c src/pkg/util.c src/platform/app_lease.c src/ui/input_method.c src/ui/ime_layout.c src/ui/model.c src/ui/terminal_screen.c src/services/terminal.c $(IME_DIR)/c1_ime_client.c $(HOST_TSM_OBJECTS) -Wl,--gc-sections -o $@
 
 .PHONY: desktop-key-bridge-test
 desktop-key-bridge-test: $(BUILD_DIR)/host-desktop-key-bridge-tests
@@ -640,14 +726,26 @@ usb-power-test: $(BUILD_DIR)/host-usb-power-tests
 
 host-test: usb-power-test
 
-.PHONY: child-process-test
+.PHONY: child-process-test display-test epd-test
 $(BUILD_DIR)/host-child-process-tests: tests/test_child_processes.c src/platform/liveness.c $(PROJECT_HEADERS) | $(BUILD_DIR)
 	$(HOST_CC) $(CPPFLAGS) $(COMMON_CFLAGS) tests/test_child_processes.c src/platform/liveness.c -Wl,--gc-sections -o $@
 
 child-process-test: $(BUILD_DIR)/host-child-process-tests
 	$(BUILD_DIR)/host-child-process-tests
 
-host-test: child-process-test
+$(BUILD_DIR)/host-display-tests: tests/test_display.c src/hal/linux/display.c src/core/record.c src/core/status.c $(PROJECT_HEADERS) | $(BUILD_DIR)
+	$(HOST_CC) $(CPPFLAGS) $(COMMON_CFLAGS) tests/test_display.c src/core/record.c src/core/status.c -Wl,--gc-sections -o $@
+
+display-test: $(BUILD_DIR)/host-display-tests
+	$(BUILD_DIR)/host-display-tests
+
+$(BUILD_DIR)/host-epd-tests: tests/test_epd.c src/epd/engine.c src/epd/hw.c src/platform/app_lease.c src/security/sha256.c $(PROJECT_HEADERS) | $(BUILD_DIR)
+	$(HOST_CC) $(CPPFLAGS) $(COMMON_CFLAGS) tests/test_epd.c src/epd/engine.c src/epd/hw.c src/platform/app_lease.c src/security/sha256.c -Wl,--gc-sections -o $@
+
+epd-test: $(BUILD_DIR)/host-epd-tests
+	$(BUILD_DIR)/host-epd-tests
+
+host-test: child-process-test display-test epd-test
 
 $(BUILD_DIR)/host-input-render-tests: tests/test_input_render.c $(filter-out $(BUILD_DIR)/host/tests/test_main.o,$(HOST_TEST_OBJECTS)) $(HOST_TSM_OBJECTS) | $(BUILD_DIR)
 	$(HOST_CC) $(CPPFLAGS) $(COMMON_CFLAGS) $^ -Wl,--gc-sections -o $@

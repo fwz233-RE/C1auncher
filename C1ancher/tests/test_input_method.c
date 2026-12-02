@@ -135,6 +135,12 @@ static void candidate_interaction(void)
     assert(c1_input_method_key(&input, '5', C1_IME_MOD_SHIFT));
     assert(c1_input_method_tick(&input, &reply, 34) == 1 && (reply.flags & C1_IME_CONSUMED));
     assert(!reply.commit[0] && !input.client.pending_sequence);
+    /* Composing with 0 candidates forwards Return to server to commit raw ASCII preedit. */
+    assert(c1_input_method_key(&input, C1_IME_KEY_RETURN, 0));
+    assert(c1_input_method_tick(&input, &reply, 34) == 0);
+    assert(sent[sent_count - 1].operation == C1_IME_OP_KEY &&
+           sent[sent_count - 1].keysym == C1_IME_KEY_RETURN);
+    acknowledge(&input, &reply, 0, true, 34);
     assert(c1_input_method_key(&input, C1_IME_KEY_PAGE_UP, 0));
     assert(c1_input_method_tick(&input, &reply, 35) == 0);
     assert(sent[sent_count - 1].operation == C1_IME_OP_PAGE && sent[sent_count - 1].value == C1_IME_PAGE_PREVIOUS);
@@ -170,6 +176,9 @@ int main(void)
     connect_result = -1;
     assert(!c1_input_method_toggle(&input, NULL, 0));
     assert(input.failed && !input.enabled);
+    /* Second failed toggle dismisses the error strip back to English cleanly. */
+    assert(!c1_input_method_toggle(&input, NULL, 1));
+    assert(!input.failed && !input.enabled);
     reset(&input);
     assert(c1_input_method_toggle(&input, NULL, 100));
     assert(c1_input_method_key(&input, 'n', 0));

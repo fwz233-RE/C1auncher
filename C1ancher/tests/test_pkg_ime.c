@@ -179,9 +179,14 @@ static void test_candidate_pages(struct gui_state *s)
            "right highlights second candidate only after the composition response");
     expect(s->tab == 0U && !launch_calls && !s->query[0], "candidate arrow cannot change tabs or search");
     render_gui(s);
-    expect((s->frame[(112U / 8U) * GUI_WIDTH + 62U] & 0x80U) &&
-           !(s->frame[(112U / 8U) * GUI_WIDTH + 5U] & 0x80U),
-           "rendered candidate highlight follows second slot rather than always painting first");
+    {
+        c1_ime_candidate_layout layout;
+        c1_ime_layout_candidates(&s->ime_view, 6U, 284U, true, &layout);
+        expect(layout.count == 5U &&
+               (s->frame[(112U / 8U) * GUI_WIDTH + layout.slots[1].x] & 0x80U) &&
+               !(s->frame[(112U / 8U) * GUI_WIDTH + layout.slots[0].x] & 0x80U),
+               "rendered candidate highlight follows second slot rather than always painting first");
+    }
     request = ime_receive_request(s, &sequence);
     expect(request.operation == C1_IME_OP_PAGE && request.value == C1_IME_PAGE_NEXT,
            "volume plus remains distinct from Right and sends old-v1 next-page operation");
@@ -324,6 +329,17 @@ static void test_toggle_and_rejected_responses(struct gui_state *s)
     (void)gui_ime_pump(s, &ime_config, ++ime_now);
     expect(s->ime_notice && s->input_method.client.fd == -1 && !launch_calls,
            "rejected key response cannot become an original GUI command");
+
+    /* Recoverable 128-step STATUS_LIMIT with READY|CONSUMED preserves composition. */
+    ime_fixture(s); ime_enable(s);
+    (void)gui_ime_input(s, &ime_config, 'a', ++ime_now);
+    request = ime_receive_request(s, &sequence);
+    ime_send_response(&request, sequence, C1_IME_READY | C1_IME_CHINESE | C1_IME_COMPOSING | C1_IME_CONSUMED,
+                      C1_IME_STATUS_LIMIT, "", "nihao", "你好");
+    (void)gui_ime_pump(s, &ime_config, ++ime_now);
+    expect(!s->ime_notice && s->input_method.client.fd >= 0 &&
+           s->ime_view.status == C1_IME_STATUS_LIMIT && !strcmp(s->ime_view.preedit, "nihao"),
+           "recoverable STATUS_LIMIT with READY|CONSUMED keeps active composition");
 
     ime_fixture(s); ime_enable(s);
     (void)gui_ime_input(s, &ime_config, G_ENTER, ++ime_now);

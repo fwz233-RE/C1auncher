@@ -8,6 +8,7 @@
 #include "ui/canvas.h"
 #include "ui/focus.h"
 #include "ui/wallpaper.h"
+#include "ui/ime_layout.h"
 #include "pkg/text.h"
 #include "c1_ime_client.h"
 
@@ -41,10 +42,15 @@ static const char *page_name(const c1_ui_state *state)
     case C1_UI_PAGE_BATTERY: return TR("电池", "Battery");
     case C1_UI_PAGE_ABOUT: return TR("关于", "About");
     case C1_UI_PAGE_SETTINGS: return TR("设置", "Settings");
-    case C1_UI_PAGE_LOCK_TEXT: return TR("锁屏文字", "Lock text");
+    case C1_UI_PAGE_LOCK_TEXT:
+        if (state->keyboard_layer == C1_UI_KEYBOARD_UPPER) return TR("锁屏文字 [大写]", "Lock text [ABC]");
+        if (state->keyboard_layer == C1_UI_KEYBOARD_SYMBOLS) return TR("锁屏文字 [符号]", "Lock text [SYM]");
+        return TR("锁屏文字", "Lock text");
     case C1_UI_PAGE_TERMINAL:
         if (state->terminal_action == C1_UI_ACTION_TERMINAL_APP) return TR("应用", "Apps");
         if (state->terminal_action == C1_UI_ACTION_TERMINAL_UPDATE) return TR("系统更新", "System update");
+        if (state->keyboard_layer == C1_UI_KEYBOARD_UPPER) return TR("终端 [大写]", "Terminal [ABC]");
+        if (state->keyboard_layer == C1_UI_KEYBOARD_SYMBOLS) return TR("终端 [符号]", "Terminal [SYM]");
         return TR("终端", "Terminal");
     case C1_UI_PAGE_LOCK: return "";
     }
@@ -552,6 +558,7 @@ static void render_lock_text_edit(uint8_t *frame, const c1_ui_state *state)
 void c1_ui_render_input(uint8_t *frame, const c1_ui_state *state,
                         const struct c1_ime_response *view, bool enabled, bool failed)
 {
+    c1_ime_candidate_layout layout;
     if ((!enabled && !failed) || (state->page != C1_UI_PAGE_TERMINAL && state->page != C1_UI_PAGE_LOCK_TEXT)) return;
     c1_canvas_fill_rect(frame, 0, 119, 296, 33, false);
     line(frame, 0, 119, 296);
@@ -560,14 +567,30 @@ void c1_ui_render_input(uint8_t *frame, const c1_ui_state *state,
         text(frame, 4, 136, TR("Shift+Space 重试 / 切换英文", "Shift+Space: retry / English"), 288, true);
         return;
     }
-    text(frame, 4, 120, view->preedit[0] ? view->preedit : TR("中文  Shift+Space 切换英文", "Chinese  Shift+Space: English"), 288, true);
-    for (unsigned i = 0; i < view->candidate_count && i < C1_IME_MAX_CANDIDATES; ++i) {
+    {
+        bool limit_hit = view->status == C1_IME_STATUS_LIMIT;
+        const char *badge = limit_hit ? TR("已达上限", "Limit") : NULL;
+        int badge_w = badge ? c1pkg_text_width(badge) : 0;
+        unsigned int preedit_w = badge && badge_w > 0 && badge_w < 120 ? (unsigned int)(284 - badge_w) : 288U;
+        if (view->preedit[0]) {
+            char fitted_preedit[C1_IME_TEXT_CAPACITY];
+            c1_ime_fit_preedit(fitted_preedit, sizeof(fitted_preedit), view->preedit, preedit_w);
+            c1pkg_text(frame, 4, 120, fitted_preedit, (int)preedit_w, true);
+        } else {
+            text(frame, 4, 120, TR("中文  Shift+Space 切换英文", "Chinese  Shift+Space: English"), (int)preedit_w, true);
+        }
+        if (badge && badge_w > 0 && badge_w < 120) {
+            c1pkg_text(frame, 292 - badge_w, 120, badge, badge_w, true);
+        }
+    }
+    c1_ime_layout_candidates(view, 4U, 288U, false, &layout);
+    for (unsigned i = 0; i < layout.count; ++i) {
         char candidate[1060];
-        snprintf(candidate, sizeof(candidate), "%u.%s", i + 1, view->candidates[i]);
-        int x = 4 + (int)i * 59;
+        const c1_ime_candidate_slot *slot = &layout.slots[i];
         bool highlighted = i == view->highlighted_candidate;
-        if (highlighted) c1_canvas_fill_rect(frame, x - 1, 135, 58, 17, true);
-        text(frame, x, 136, candidate, 56, !highlighted);
+        snprintf(candidate, sizeof(candidate), "%u.%s", i + 1, view->candidates[i]);
+        if (highlighted) c1_canvas_fill_rect(frame, slot->x, 135, slot->box_width, 17, true);
+        text(frame, (int)slot->text_x, 136, candidate, (int)slot->text_width, !highlighted);
     }
 }
 

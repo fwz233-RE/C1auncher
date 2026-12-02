@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
-    [string]$CrossCompile = 'mipsel-linux-gnu-'
+    [string]$CrossCompile = 'mipsel-linux-gnu-',
+    [switch]$RequireImeBundle
 )
 
 $ErrorActionPreference = 'Stop'
@@ -14,13 +15,14 @@ $fullRoot = [System.IO.Path]::GetFullPath($projectRoot)
 $drive = $fullRoot.Substring(0, 1).ToLowerInvariant()
 $relative = $fullRoot.Substring(3).Replace('\', '/')
 $wslRoot = "/mnt/$drive/$relative"
+$imeBundleMode = if ($RequireImeBundle) { '1' } else { 'auto' }
 
 $buildStdout = Join-Path ([System.IO.Path]::GetTempPath()) ("C1ancher-build-{0}.out" -f [Guid]::NewGuid())
 $buildStderr = Join-Path ([System.IO.Path]::GetTempPath()) ("C1ancher-build-{0}.err" -f [Guid]::NewGuid())
 try {
     $buildProcess = Start-Process `
         -FilePath 'wsl.exe' `
-        -ArgumentList @('make', '-j1', '-C', $wslRoot, 'clean', 'host-test', 'all', "CROSS_COMPILE=$CrossCompile") `
+        -ArgumentList @('make', '-j1', '-C', $wslRoot, 'clean', 'host-test', 'all', "CROSS_COMPILE=$CrossCompile", "C1_IME_BUNDLE=$imeBundleMode") `
         -NoNewWindow `
         -PassThru `
         -Wait `
@@ -103,6 +105,25 @@ foreach ($target in $targets) {
     Write-Host "Built $($target.BinaryPath)"
     Write-Host "SHA-256 $hash"
     Write-Host "Size $size bytes"
+}
+
+$imeMetaPath = Join-Path $projectRoot 'build\target\ime-bundle-meta.h'
+$imeEmbedded = $false
+if (Test-Path -LiteralPath $imeMetaPath) {
+    $imeMeta = Get-Content -Raw -LiteralPath $imeMetaPath
+    if ($imeMeta -match '#define\s+C1_IME_BUNDLE_EMBEDDED\s+1') {
+        $imeEmbedded = $true
+        if ($imeMeta -match '#define\s+C1_IME_BUNDLE_SHA256\s+"([0-9a-f]{64})"') {
+            $buildInfo += "C1ancher_ime_bundle_sha256=$($Matches[1])"
+        }
+        if ($imeMeta -match '#define\s+C1_IME_BUNDLE_SIZE\s+(\d+)UL') {
+            $buildInfo += "C1ancher_ime_bundle_size_bytes=$($Matches[1])"
+        }
+    }
+}
+$buildInfo += "C1ancher_ime_bundle_embedded=$(if ($imeEmbedded) { 1 } else { 0 })"
+if ($RequireImeBundle -and -not $imeEmbedded) {
+    throw 'C1ancher was built without the embedded Chinese IME bundle.'
 }
 
 $neofetchRoot = Join-Path $projectRoot 'third_party\neofetch'

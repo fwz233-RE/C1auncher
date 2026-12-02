@@ -569,6 +569,55 @@ static void test_package_paths(void)
     assert(rmdir(root) == 0);
 }
 
+static void test_recovery_and_retry(void)
+{
+    fixture test;
+    int64_t now;
+
+    /* 1. Exited worker enters FAILED with bounded backoff, then recovers cleanly. */
+    fixture_init(&test, "exit");
+    assert(c1_input_service_start(&test.service) == C1_INPUT_SERVICE_RUNNING);
+    wait_service(&test.service);
+    assert(test.service.state == C1_INPUT_SERVICE_FAILED);
+    assert(test.service.failure_count == 1U && test.service.next_retry_ms > 0);
+    /* Before backoff deadline, recover() must not restart. */
+    assert(c1_input_service_recover(&test.service, test.service.next_retry_ms - 1) ==
+           C1_INPUT_SERVICE_FAILED);
+    assert(test.service.pid == -1);
+    /* Switch mock worker to stay alive, then recover at deadline. */
+    write_text(test.root, "mode", "normal");
+    assert(c1_input_service_recover(&test.service, test.service.next_retry_ms) ==
+           C1_INPUT_SERVICE_RUNNING);
+    wait_ready(&test);
+    /* Explicit stop transitions to STOPPED, which must never auto-restart. */
+    assert(c1_input_service_stop(&test.service) == C1_INPUT_SERVICE_STOPPING);
+    wait_service(&test.service);
+    assert(test.service.state == C1_INPUT_SERVICE_STOPPED);
+    assert(c1_input_service_recover(&test.service, now_ms() + 60000) == C1_INPUT_SERVICE_STOPPED);
+    assert(c1_input_service_retry_now(&test.service, now_ms() + 60000) == C1_INPUT_SERVICE_STOPPED);
+    fixture_destroy(&test);
+
+    /* 2. Manual retry_now bypasses backoff once, then enforces 1s cooldown. */
+    fixture_init(&test, "exit");
+    assert(c1_input_service_start(&test.service) == C1_INPUT_SERVICE_RUNNING);
+    wait_service(&test.service);
+    assert(test.service.state == C1_INPUT_SERVICE_FAILED);
+    now = now_ms();
+    assert(c1_input_service_retry_now(&test.service, now) == C1_INPUT_SERVICE_RUNNING);
+    wait_service(&test.service);
+    assert(test.service.state == C1_INPUT_SERVICE_FAILED);
+    /* Immediate second manual retry within 1000ms is rate-limited. */
+    assert(c1_input_service_retry_now(&test.service, now + 500) == C1_INPUT_SERVICE_FAILED);
+    assert(test.service.pid == -1);
+    /* After 1000ms cooldown, manual retry succeeds again. */
+    write_text(test.root, "mode", "normal");
+    assert(c1_input_service_retry_now(&test.service, now + 1000) == C1_INPUT_SERVICE_RUNNING);
+    wait_ready(&test);
+    assert(c1_input_service_stop(&test.service) == C1_INPUT_SERVICE_STOPPING);
+    wait_service(&test.service);
+    fixture_destroy(&test);
+}
+
 int main(int argc, char **argv)
 {
     ssize_t length;
@@ -586,8 +635,9 @@ int main(int argc, char **argv)
     test_external_socket_and_lock();
     test_lost_ownership();
     test_parent_death();
+    test_recovery_and_retry();
     assert(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
     puts("input service passed: defaults, one-shot start, missing/invalid exe, isolated FDs/argv/signals, "
-         "nonblocking TERM/KILL, external socket/lock preserved, PID ownership, parent death/race");
+         "nonblocking TERM/KILL, external socket/lock preserved, PID ownership, parent death/race, recovery");
     return 0;
 }

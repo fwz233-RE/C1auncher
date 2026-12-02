@@ -1476,6 +1476,53 @@ static void save_preferences_transition(c1_ui_state *next, const c1_ui_state *ol
     (void)setenv("C1_UI_LANGUAGE", desktop_preferences.language == C1_LANGUAGE_EN ? "en" : "zh", 1);
 }
 
+/* Track user-terminal KEY_OK so holding OK+key remains Ctrl+key, while a bare
+ * tap of OK while composing pinyin commits the highlighted candidate. */
+typedef struct {
+    bool pressed;
+    bool chord_used;
+} c1_ui_control_key;
+
+static void control_key_reset(c1_ui_control_key *ctrl)
+{
+    ctrl->pressed = false;
+    ctrl->chord_used = false;
+}
+
+static bool control_key_event(c1_ui_control_key *ctrl, uint16_t code, int value)
+{
+    if (code != KEY_OK) {
+        if (ctrl->pressed && value != 0) ctrl->chord_used = true;
+        return false;
+    }
+    if (value == 1) {
+        if (ctrl->pressed) ctrl->chord_used = true;
+        else {
+            ctrl->pressed = true;
+            ctrl->chord_used = false;
+        }
+        return false;
+    }
+    if (value == 2) {
+        if (ctrl->pressed) ctrl->chord_used = true;
+        return false;
+    }
+    if (value == 0) {
+        bool bare_tap = ctrl->pressed && !ctrl->chord_used;
+        ctrl->pressed = false;
+        ctrl->chord_used = false;
+        return bare_tap;
+    }
+    return false;
+}
+
+static bool input_session_busy(void)
+{
+    return desktop_input.count || desktop_input.client.pending_sequence ||
+           (input_view.flags & C1_IME_COMPOSING) || input_view.preedit[0] ||
+           input_view.candidate_count;
+}
+
 /* This is the lock editor's physical-key route, before generic IME/navigation.
  * A confirm observed with outstanding input is irrevocably input-only. Its
  * eventual unconsumed reply must not become a delayed save after a prior commit. */
@@ -1485,8 +1532,19 @@ static bool route_lock_text_key(c1_ui_state *state, c1_power_policy *policy,
     if (state->page != C1_UI_PAGE_LOCK_TEXT) return false;
     if (value != 1) return true; /* Releases/repeats never save. */
     bool confirm = code == KEY_OK || code == KEY_ENTER;
-    bool busy = desktop_input.count || desktop_input.client.pending_sequence ||
-        (input_view.flags & C1_IME_COMPOSING) || input_view.preedit[0] || input_view.candidate_count;
+    bool busy = input_session_busy();
+    bool composing_visible = desktop_input.client.fd >= 0 && !desktop_input.failed &&
+                             ((input_view.flags & C1_IME_COMPOSING) || input_view.preedit[0]);
+    if (code == KEY_BACK && composing_visible) {
+        (void)c1_input_method_key(&desktop_input, C1_IME_KEY_ESCAPE, 0U);
+        return true;
+    }
+    if (confirm && !busy && desktop_input.failed) {
+        /* First confirm after a transport failure dismisses the error banner
+         * safely instead of immediately saving an incomplete draft. */
+        desktop_input.failed = false;
+        return true;
+    }
     if (code == KEY_BACK || code == KEY_HOME || (confirm && !busy)) {
         c1_ui_event event = code == KEY_BACK ? C1_UI_EVENT_BACK :
             code == KEY_HOME ? C1_UI_EVENT_HOME : C1_UI_EVENT_ENTER;
@@ -1499,9 +1557,14 @@ static bool route_lock_text_key(c1_ui_state *state, c1_power_policy *policy,
     uint32_t key = input_keysym(code, state->keyboard_layer, shift, control);
     if (key && c1_input_method_key(&desktop_input, key, control ? C1_IME_MOD_CONTROL : 0U)) return true;
     if (confirm) {
-        /* Stale composition after a transport failure is not permission to save. */
+        /* Stale composition after a transport failure is not permission to save;
+         * clear the stale view so the next confirm can dismiss/save cleanly. */
+        memset(&input_view, 0, sizeof(input_view));
         desktop_input.failed = true;
         return true;
+    }
+    if (desktop_input.failed && desktop_input.client.fd < 0) {
+        desktop_input.failed = false;
     }
     if (key >= 32U && key <= 126U) (void)c1_ui_lock_text_append_ascii(state, (char)key);
     else if (key == C1_IME_KEY_BACKSPACE || code == KEY_DELETE) (void)c1_ui_lock_text_delete(state);
@@ -1515,8 +1578,16 @@ static c1_status deliver_input(c1_ui_state *state, c1_power_policy *policy,
                                c1_terminal_session *session, c1_terminal_screen *screen,
                                const struct c1_ime_response *reply)
 {
+    if (reply->status == C1_IME_STATUS_LIMIT &&
+        (reply->flags & C1_IME_READY) && (reply->flags & C1_IME_CONSUMED)) {
+        /* 128-step composition limit is recoverable: keep preedit/candidates
+         * alive so the user can still select, backspace, or cancel. */
+        input_view = *reply;
+        return C1_STATUS_OK;
+    }
     if (reply->status != C1_IME_STATUS_OK || !(reply->flags & C1_IME_READY)) {
         c1_input_method_close(&desktop_input);
+        memset(&input_view, 0, sizeof(input_view));
         desktop_input.failed = true;
         return C1_STATUS_OK;
     }
@@ -1611,7 +1682,7 @@ c1_status c1_linux_ui_run(c1_record_sink sink)
     bool shutdown_requested = false;
     c1_ui_health_retry health_retry = {0};
     c1_ui_shift_key shift_key = {0};
-    bool control_pressed = false;
+    c1_ui_control_key control_key = {0};
     c1_power_key power_key = {0};
     bool input_dropped[C1_UI_INPUT_COUNT] = {false};
     uint16_t repeat_code = 0U;
@@ -1730,6 +1801,9 @@ c1_status c1_linux_ui_run(c1_record_sink sink)
         }
         c1_linux_poweroff_reap();
         (void)c1_input_service_poll(&input_service);
+        if (state.page != C1_UI_PAGE_LOCK) {
+            (void)c1_input_service_recover(&input_service, now);
+        }
         if (!terminal_app_mode && terminal_session == &app_session) {
             c1_terminal_stop(&app_session);
             terminal_session = &user_session;
@@ -1785,6 +1859,8 @@ c1_status c1_linux_ui_run(c1_record_sink sink)
             if (result > 0) {
                 status = deliver_input(&state, &power_policy, terminal_session, terminal_screen, &response);
                 if (status != C1_STATUS_OK) break;
+            } else if (result < 0) {
+                memset(&input_view, 0, sizeof(input_view));
             }
             if (result != 0) {
                 if (state.page == C1_UI_PAGE_TERMINAL) {
@@ -1828,7 +1904,7 @@ c1_status c1_linux_ui_run(c1_record_sink sink)
                     external_app_active = true;
                     external_app_terminal = terminal_mode;
                     shift_key_reset(&shift_key);
-                    control_pressed = false;
+                    control_key_reset(&control_key);
                     repeat_code = 0U;
                     repeat_at = -1;
                     terminal_dirty = terminal_mode && state.page == C1_UI_PAGE_TERMINAL;
@@ -1899,7 +1975,7 @@ c1_status c1_linux_ui_run(c1_record_sink sink)
             if (power_action == C1_POWER_ACTION_ENTER_LOCK) {
                 (void)c1_ui_enter_lock(&state);
                 shift_key_reset(&shift_key);
-                control_pressed = false;
+                control_key_reset(&control_key);
                 c1_linux_led_chaser_quiet(&led_chaser);
                 repeat_code = 0U;
                 repeat_at = -1;
@@ -1945,7 +2021,7 @@ c1_status c1_linux_ui_run(c1_record_sink sink)
                     c1_power_key_reset(&power_key);
                     resume_status = c1_linux_power_resume(&power_context, terminal_session);
                     shift_key_reset(&shift_key);
-                    control_pressed = false;
+                    control_key_reset(&control_key);
                     repeat_code = 0U;
                     repeat_at = -1;
                     terminal_render_at = -1;
@@ -2007,7 +2083,7 @@ c1_status c1_linux_ui_run(c1_record_sink sink)
                                            repeat_code,
                                            state.keyboard_layer,
                                            shift_key.pressed,
-                                           control_pressed,
+                                           control_key.pressed,
                                            &terminal_dirty);
                 if (status != C1_STATUS_OK) {
                     break;
@@ -2082,6 +2158,12 @@ c1_status c1_linux_ui_run(c1_record_sink sink)
             pollfds[C1_UI_INPUT_COUNT + 3U].revents = 0;
             poll_count = C1_UI_INPUT_COUNT + 4U;
             poll_timeout = deadline_timeout(poll_timeout, desktop_input.deadline, now);
+            if (state.page != C1_UI_PAGE_LOCK &&
+                (input_service.state == C1_INPUT_SERVICE_FAILED ||
+                 input_service.state == C1_INPUT_SERVICE_UNAVAILABLE) &&
+                input_service.next_retry_ms > 0) {
+                poll_timeout = deadline_timeout(poll_timeout, input_service.next_retry_ms, now);
+            }
             poll_timeout = deadline_timeout(poll_timeout, now + C1_HEARTBEAT_INTERVAL_MS, now);
             if (desktop_job.pid > 0 || external_app_active || pending_terminal_action != C1_UI_ACTION_NONE)
                 poll_timeout = deadline_timeout(poll_timeout, now + 100, now);
@@ -2112,7 +2194,7 @@ c1_status c1_linux_ui_run(c1_record_sink sink)
                 c1_power_key_reset(&power_key);
                 external_app_active = true;
                 shift_key_reset(&shift_key);
-                control_pressed = false;
+                control_key_reset(&control_key);
                 repeat_code = 0U;
                 repeat_at = -1;
                 c1_linux_led_chaser_quiet(&led_chaser);
@@ -2153,7 +2235,7 @@ c1_status c1_linux_ui_run(c1_record_sink sink)
                         input_dropped[index] = true;
                         c1_power_key_reset(&power_key);
                         shift_key_reset(&shift_key);
-                        control_pressed = false;
+                        control_key_reset(&control_key);
                         repeat_code = 0U;
                         repeat_at = -1;
                         continue;
@@ -2171,6 +2253,9 @@ c1_status c1_linux_ui_run(c1_record_sink sink)
                     }
                     bool shift_tap = shift_key_event(&shift_key, (unsigned int)index,
                                                      input.code, input.value);
+                    if (input.code != KEY_OK) {
+                        (void)control_key_event(&control_key, input.code, input.value);
+                    }
                     if (input.code == KEY_POWER || input.code == KEY_WAKEUP) {
                         c1_power_key_action power_action = power_key_input(
                             &power_key, &power_policy, (unsigned int)index, &input, now);
@@ -2221,7 +2306,7 @@ c1_status c1_linux_ui_run(c1_record_sink sink)
                         input.code == KEY_WAKEUP && !(terminal_page && shift_key.pressed)) {
                         if (c1_power_policy_lock(&power_policy, now) && c1_ui_enter_lock(&state)) {
                             shift_key_reset(&shift_key);
-                            control_pressed = false;
+                            control_key_reset(&control_key);
                             c1_linux_led_chaser_quiet(&led_chaser);
                             repeat_code = 0U;
                             repeat_at = -1;
@@ -2237,7 +2322,7 @@ c1_status c1_linux_ui_run(c1_record_sink sink)
                         /* Consume the wake press, including Shift state, so its
                          * release cannot open a menu on the restored page. */
                         shift_key_reset(&shift_key);
-                        control_pressed = false;
+                        control_key_reset(&control_key);
                         c1_linux_led_chaser_pulse(&led_chaser, now);
                         repeat_code = 0U;
                         repeat_at = -1;
@@ -2284,8 +2369,15 @@ c1_status c1_linux_ui_run(c1_record_sink sink)
                                 terminal_dirty = true;
                                 terminal_render_at = now;
                             }
-                        } else {
-                            control_pressed = input.value != 0;
+                        } else if (control_key_event(&control_key, input.code, input.value)) {
+                            if (!terminal_app_mode && !external_app_active &&
+                                !state.terminal_symbol_picker &&
+                                c1_terminal_is_running(terminal_session) &&
+                                desktop_input.enabled && desktop_input.client.fd >= 0 &&
+                                input_session_busy()) {
+                                (void)c1_input_method_key(&desktop_input, C1_IME_KEY_RETURN, 0U);
+                                repeat_code = 0; repeat_at = -1;
+                            }
                         }
                         continue;
                     }
@@ -2315,7 +2407,13 @@ c1_status c1_linux_ui_run(c1_record_sink sink)
                         (terminal_page && !terminal_app_mode && !external_app_active &&
                          !state.terminal_symbol_picker && c1_terminal_is_running(terminal_session));
                     if (input_target && input.code == KEY_SPACE && shift_key.pressed) {
-                        (void)c1_input_method_toggle(&desktop_input, NULL, now);
+                        if (c1_input_method_toggle(&desktop_input, NULL, now)) {
+                            if (desktop_input.enabled) {
+                                state.keyboard_layer = C1_UI_KEYBOARD_LOWER;
+                            }
+                        } else {
+                            (void)c1_input_service_retry_now(&input_service, now);
+                        }
                         repeat_code = 0; repeat_at = -1;
                         if (terminal_page) { terminal_dirty = true; terminal_render_at = now; }
                         else {
@@ -2328,7 +2426,7 @@ c1_status c1_linux_ui_run(c1_record_sink sink)
                         c1_ui_state previous = state;
                         bool input_was_failed = desktop_input.failed;
                         if (route_lock_text_key(&state, &power_policy, input.code, input.value,
-                                                shift_key.pressed, control_pressed)) {
+                                                shift_key.pressed, control_key.pressed)) {
                             repeat_code = 0; repeat_at = -1;
                             if (!states_equal(&previous, &state) || input_was_failed != desktop_input.failed) {
                                 status = render_current(state, terminal_screen, false, sink);
@@ -2338,14 +2436,15 @@ c1_status c1_linux_ui_run(c1_record_sink sink)
                         }
                     }
                     if (input_target) {
-                        uint32_t key = input_keysym(input.code, state.keyboard_layer, shift_key.pressed, control_pressed);
-                        if (key && c1_input_method_key(&desktop_input, key, control_pressed ? C1_IME_MOD_CONTROL : 0)) {
+                        uint32_t key = input_keysym(input.code, state.keyboard_layer, shift_key.pressed, control_key.pressed);
+                        if (key && c1_input_method_key(&desktop_input, key, control_key.pressed ? C1_IME_MOD_CONTROL : 0)) {
                             repeat_code = 0; repeat_at = -1;
                             continue;
                         }
                     }
                     if (terminal_page) {
                         if (input.code == KEY_HOME && !shift_key.pressed) {
+                            control_key_reset(&control_key);
                             repeat_code = 0U;
                             repeat_at = -1;
                             state.terminal_symbol_picker = false;
@@ -2395,6 +2494,7 @@ c1_status c1_linux_ui_run(c1_record_sink sink)
                         if (input.code == KEY_WAKEUP) {
                             c1_input_method_close(&desktop_input);
                             memset(&input_view, 0, sizeof(input_view));
+                            control_key_reset(&control_key);
                             state.terminal_symbol_picker = true;
                             state.symbol_selection = 0U;
                             repeat_code = 0U;
@@ -2447,7 +2547,7 @@ c1_status c1_linux_ui_run(c1_record_sink sink)
                                                    input.code,
                                                    state.keyboard_layer,
                                                    shift_key.pressed,
-                                                   control_pressed,
+                                                   control_key.pressed,
                                                    &terminal_dirty);
                         if (status != C1_STATUS_OK) {
                             goto done;

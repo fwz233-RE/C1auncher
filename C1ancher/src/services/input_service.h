@@ -7,6 +7,7 @@
 #include <sys/types.h>
 
 #define C1_INPUT_SERVICE_PACKAGE_ROOT "/storage/c1/apps/c1-ime"
+#define C1_INPUT_SERVICE_RUNTIME_ROOT "/storage/c1/ime-runtime"
 #define C1_INPUT_SERVICE_DEFAULT_EXE C1_INPUT_SERVICE_PACKAGE_ROOT "/current/bin/c1-ime-service"
 #define C1_INPUT_SERVICE_DEFAULT_SOCKET "/run/c1-ime/socket"
 #define C1_INPUT_SERVICE_DEFAULT_SHARED_DATA C1_INPUT_SERVICE_PACKAGE_ROOT "/current/share/rime-data"
@@ -34,6 +35,10 @@ typedef struct {
      * and dictionaries cannot come from different generations during update.
      * NULL permits explicit paths for isolated host tests/developer clients. */
     const char *package_root;
+    /* Built-in embedded runtime extraction root. Used when use_embedded_bundle
+     * is true and this binary was built with an embedded IME bundle. */
+    const char *runtime_root;
+    bool use_embedded_bundle;
     bool prebuilt_only;
     unsigned int stop_grace_ms;
 
@@ -46,6 +51,10 @@ typedef struct {
     bool wait_status_valid;
     bool kill_sent;
     int64_t stop_deadline_ms;
+    int64_t started_at_ms;
+    int64_t next_retry_ms;
+    int64_t last_manual_retry_ms;
+    unsigned int failure_count;
 } c1_input_service;
 
 /* Linux, single main-thread owner: no competing SIGCHLD handler, thread, or
@@ -58,14 +67,21 @@ bool c1_input_service_package_paths(const char *root, char *exe, size_t exe_size
 
 void c1_input_service_init(c1_input_service *service);
 
-/* One attempt per init, with no automatic retry or deployment. Missing or
- * non-executable binaries are UNAVAILABLE without fork. Parent never waits for
- * exec, Rime initialization, or socket readiness; English input stays usable.
- * An exited child is FAILED even when it exits with status zero. */
+/* One attempt per init, with no automatic retry inside start(). Missing or
+ * non-executable binaries are UNAVAILABLE without fork (except when an embedded
+ * IME bundle is active, which extracts lazily inside the child). Parent never
+ * waits for exec, Rime initialization, or socket readiness; English input stays
+ * usable. An exited child is FAILED even when it exits with status zero. */
 c1_input_service_state c1_input_service_start(c1_input_service *service);
 
 /* Nonblocking waitpid(exact_child, WNOHANG); also advances a pending stop. */
 c1_input_service_state c1_input_service_poll(c1_input_service *service);
+
+/* Bounded backoff recovery after FAILED/UNAVAILABLE (never restarts STOPPED). */
+c1_input_service_state c1_input_service_recover(c1_input_service *service, int64_t now_ms);
+
+/* User-triggered immediate recovery (rate-limited to 1s between manual retries). */
+c1_input_service_state c1_input_service_retry_now(c1_input_service *service, int64_t now_ms);
 
 /* Nonblocking TERM request, idempotent. Keep polling until pid == -1, servicing
  * UI/supervisor heartbeats as usual. After a grace period (default 1500 ms,

@@ -221,10 +221,12 @@ static c1_ui_transition activate_desktop(c1_ui_state state, const c1_ui_status *
     switch (next.state.desktop_selection) {
     case 0:
         next.state.page = C1_UI_PAGE_TERMINAL;
+        next.state.keyboard_layer = C1_UI_KEYBOARD_LOWER;
         next.state.terminal_action = next.action = C1_UI_ACTION_TERMINAL_APP;
         break;
     case 1:
         next.state.page = C1_UI_PAGE_TERMINAL;
+        next.state.keyboard_layer = C1_UI_KEYBOARD_LOWER;
         next.state.terminal_action = C1_UI_ACTION_NONE;
         break;
     case 2:
@@ -462,6 +464,7 @@ c1_ui_transition c1_ui_step(c1_ui_state state, c1_ui_event event, const c1_ui_st
                     memcpy(transition.state.lock_text_draft, state.preferences.lock_text,
                            strlen(state.preferences.lock_text) + 1U);
                 transition.state.lock_text_cursor = strlen(transition.state.lock_text_draft);
+                transition.state.keyboard_layer = C1_UI_KEYBOARD_LOWER;
                 transition.state.wifi_notice[0] = '\0';
                 transition.state.page = C1_UI_PAGE_LOCK_TEXT;
             } else {
