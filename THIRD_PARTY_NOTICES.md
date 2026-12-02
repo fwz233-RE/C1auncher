@@ -15,6 +15,7 @@
 - 阅读、音乐、图片应用的 Git 源码保留字体加载代码；自行构建时通过 `-FontPath` 显式指定有合法使用和再分发许可的兼容字体。Release 应用附件使用 MiSans 字体，配套分发其版权声明和完整许可协议。图片解码库的 BSD LICENSE 不能代替字体许可。
 - ChiChuGames 的 Adafruit 字体与 Kenney 音效见 [游戏第三方说明](ChiChuGames/THIRD_PARTY_NOTICES.md)。
 - Pinao 的音色和鼓声由程序合成，不附带用户录音或商业音频采样。
+- [`App/cardenza-synth/`](App/cardenza-synth/THIRD_PARTY_NOTICES.md) 的 C1-Slim 适配层与八音盒引导为自研 GPL v3 源码，内置采样包由程序合成；构建时链接外部检出的上游 `203-Systems/CardenzaSynth`（含 MIT 许可的 AMY 与 Plaits），上游源码不随本仓库直接收录，详情见其目录内许可说明。
 
 ## 终端输入法
 
