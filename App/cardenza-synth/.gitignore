@@ -1,0 +1,6 @@
+build-host/
+build-mips/
+sdcard/
+third_party/CardenzaSynth/
+*.wav
+*.png

@@ -27,6 +27,7 @@ GitHub 的 [2.9.12 Release](https://github.com/fwz233-RE/C1auncher/releases/tag/
 - [`App/pelican/`](App/pelican/README.md)：骑自行车的鹈鹕动画。
 - [`App/badapple/`](App/badapple/README.md)：内置动画、安装即用的 Bad Apple 单色帧播放器及电脑端素材预处理工具（当前无声）。
 - [`App/refresh-test/`](App/refresh-test/README.md)：屏幕刷新测试，全键盘调速、可拍摄帧编号及提交时序日志。
+- [`App/cardenza-synth/`](App/cardenza-synth/README.md)：CardenzaSynth 四轨 Groovebox 合成器与四步交互式八音盒引导（296×152 墨水屏适配、中文拼音工程命名、内置采样包与一键 WAV 导出）。
 - [`Pinao/`](Pinao/README.md)：钢琴应用；保留原目录拼写。
 - [`term-ime/`](term-ime/README.md)：Linux 终端中文输入法，内置 Rime 与依赖源码；[`integration/`](term-ime/integration/README.md) 提供独立服务和纯 C 客户端。MIPS 构建、预编译词典及验证边界见该目录文档；输入法尚未在应用商店公开发布。
 - [`ChiChuGames/`](ChiChuGames/README.md)：游戏应用。
