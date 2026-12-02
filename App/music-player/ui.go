@@ -30,43 +30,79 @@ const (
 )
 
 type appState struct {
-	tracks     []Track
-	selected   int
-	current    int
-	activeGen  uint64
-	playing    bool
-	paused     bool
-	shuffle    bool
-	order      *playbackOrder
-	position   time.Duration
-	duration   time.Duration
-	volume     int
-	notice     string
-	cover      image.Image
-	visual     visualMode
-	visualTick uint8
+	tracks        []Track
+	selected      int
+	current       int
+	activeGen     uint64
+	playing       bool
+	paused        bool
+	shuffle       bool
+	order         *playbackOrder
+	position      time.Duration
+	duration      time.Duration
+	volume        int
+	notice        string
+	cover         image.Image
+	visual        visualMode
+	visualTick    uint8
+	graySupported bool
+	grayMode      bool
+}
+
+func (state appState) useGray32() bool {
+	return state.graySupported && state.grayMode && state.visual == visualStatic
 }
 
 func renderMusic(state appState, face, small *c1device.Face) c1device.Frame {
+	return composeMusicCanvas(state, face, small, false).Frame(128)
+}
+
+func renderMusicGray32(state appState, face, small *c1device.Face) c1device.Gray32Frame {
+	return composeMusicCanvas(state, face, small, true).Gray32Frame()
+}
+
+func composeMusicCanvas(state appState, face, small *c1device.Face, gray32 bool) *c1device.Canvas {
 	canvas := c1device.NewCanvas()
 	// Small wordmark and fine rules instead of dense black chrome.
 	drawMusicMark(canvas, 10, 5)
 	drawSmallText(canvas, small, 26, -2, "MUSIC")
-	drawSmallText(canvas, small, 122, -2, musicVisualLabel(state.visual))
+	visualLabel := musicVisualLabel(state.visual)
+	if gray32 && state.visual == visualStatic {
+		visualLabel = "32灰阶"
+	}
+	drawSmallText(canvas, small, 122, -2, visualLabel)
 	drawSmallTextRight(canvas, small, 286, -2, trackPositionLabel(state))
-	canvas.DrawLine(10, 20, 285, 20)
+	if gray32 {
+		canvas.DrawLineGray(10, 20, 285, 20, 168)
+	} else {
+		canvas.DrawLine(10, 20, 285, 20)
+	}
 
-	cover := state.cover
-	if cover == nil {
-		cover = defaultCover()
+	if gray32 {
+		cover := state.cover
+		if state.visual == visualBars {
+			cover = barsArtwork(visualPhase(state), state.playing && !state.paused)
+		} else if state.visual == visualRecord {
+			cover = recordArtwork(visualPhase(state), true)
+		} else if isDefaultCover(cover) {
+			cover = defaultCoverGray32()
+		}
+		canvas.DrawImageGray(cover, musicCoverRect)
+		// Subtle 1px light-gray hairline outside musicCoverRect frames bright album art cleanly.
+		canvas.DrawRectGray(image.Rect(musicCoverRect.Min.X-1, musicCoverRect.Min.Y-1, musicCoverRect.Max.X+1, musicCoverRect.Max.Y+1), 176)
+	} else {
+		cover := state.cover
+		if cover == nil {
+			cover = defaultCover()
+		}
+		switch state.visual {
+		case visualBars:
+			cover = barsArtwork(visualPhase(state), state.playing && !state.paused)
+		case visualRecord:
+			cover = recordArtwork(visualPhase(state), true)
+		}
+		canvas.DrawImage(cover, musicCoverRect)
 	}
-	switch state.visual {
-	case visualBars:
-		cover = barsArtwork(visualPhase(state), state.playing && !state.paused)
-	case visualRecord:
-		cover = recordArtwork(visualPhase(state), true)
-	}
-	canvas.DrawImage(cover, musicCoverRect)
 
 	drawPlaybackGlyph(canvas, musicContentLeft, 28, state.playing, state.paused)
 	drawSmallText(canvas, small, 136, 20, playbackStatus(state))
@@ -82,9 +118,17 @@ func renderMusic(state appState, face, small *c1device.Face) c1device.Frame {
 	drawSmallText(canvas, small, musicContentLeft, 82, fitText(small, trackDetailLabel(state), musicTitleWidth))
 	drawSmallText(canvas, small, musicContentLeft, 102, elapsedTimeLabel(state))
 	drawSmallTextRight(canvas, small, musicContentRight, 102, durationLabel(state))
-	drawProgress(canvas, state.position, state.duration, musicContentLeft, 123, musicTitleWidth, 3)
+	if gray32 {
+		drawProgressGray32(canvas, state.position, state.duration, musicContentLeft, 123, musicTitleWidth, 3)
+	} else {
+		drawProgress(canvas, state.position, state.duration, musicContentLeft, 123, musicTitleWidth, 3)
+	}
 
-	canvas.DrawLine(10, 128, 285, 128)
+	if gray32 {
+		canvas.DrawLineGray(10, 128, 285, 128, 168)
+	} else {
+		canvas.DrawLine(10, 128, 285, 128)
+	}
 	if state.notice != "" {
 		drawSmallText(canvas, small, 10, 129, fitText(small, state.notice, musicFooterRect.Dx()))
 	} else {
@@ -92,7 +136,7 @@ func renderMusic(state appState, face, small *c1device.Face) c1device.Frame {
 		drawVolumeGlyph(canvas, 250, 138)
 		drawSmallTextRight(canvas, small, 286, 129, formatInteger(state.volume))
 	}
-	return canvas.Frame(128)
+	return canvas
 }
 
 func drawSmallText(canvas *c1device.Canvas, face *c1device.Face, x, top int, text string) {
@@ -262,6 +306,19 @@ func drawProgress(canvas *c1device.Canvas, position, duration time.Duration, lef
 	canvas.FillRect(image.Rect(left, top+1, left+filled+1, top+height-1))
 	x := left + filled
 	canvas.FillRect(image.Rect(x, top, x+1, top+height))
+}
+
+func drawProgressGray32(canvas *c1device.Canvas, position, duration time.Duration, left, top, width, height int) {
+	// Soft light-gray background track with crisp black filled progress bar.
+	canvas.FillRectGray(image.Rect(left, top, left+width, top+height), 205)
+	if duration <= 0 || position <= 0 {
+		return
+	}
+	if position > duration {
+		position = duration
+	}
+	filled := int(float64(width-1) * float64(position) / float64(duration))
+	canvas.FillRect(image.Rect(left, top, left+filled+1, top+height))
 }
 
 func fitText(face *c1device.Face, text string, width int) string {

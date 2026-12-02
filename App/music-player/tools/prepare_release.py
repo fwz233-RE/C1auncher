@@ -68,7 +68,7 @@ def main():
         for path in (ROOT / "assets/pkg-font.bin", ROOT / "assets/font-LICENSE.txt", REPO / "C1ancher/src/pkg/font_generated.h", REPO / "C1ancher/third_party/pkg_font/LICENSE.txt"):
             source[path.relative_to(REPO).as_posix()] = path.read_bytes()
     env = dict(os.environ, GOWORK="off", GOFLAGS="", GOTOOLCHAIN="local")
-    output = subprocess.check_output([args.go, "list", "-deps", "-test", "-f", "{{with .Module}}{{.Path}} {{.Version}}{{end}}", "./..."], cwd=ROOT, env=env, text=True)
+    output = subprocess.check_output([args.go, "list", "-tags", "headless", "-deps", "-test", "-f", "{{with .Module}}{{.Path}} {{.Version}}{{end}}", "./..."], cwd=ROOT, env=env, text=True)
     external = dict(line.split()[:2] for line in output.splitlines() if line.startswith("golang.org/"))
     if external != MODULES:
         raise ValueError(f"dependency set changed; review before release: {external}")

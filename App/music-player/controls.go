@@ -13,6 +13,7 @@ const (
 	actionNextTrack
 	actionToggleShuffle
 	actionCycleVisual
+	actionToggleGray
 	actionVolumeDown
 	actionVolumeUp
 )
@@ -41,6 +42,9 @@ func musicActionForEvent(event c1device.Event) musicAction {
 		if event.Rune == 'v' || event.Rune == 'V' {
 			return actionCycleVisual
 		}
+		if event.Rune == 'g' || event.Rune == 'G' {
+			return actionToggleGray
+		}
 	case c1device.KeyVolumeDown:
 		return actionVolumeDown
 	case c1device.KeyVolumeUp:
@@ -53,7 +57,7 @@ func isPlaybackToggleKey(event c1device.Event) bool {
 	if event.Key == c1device.KeyOK || event.Key == c1device.KeyPause {
 		return true
 	}
-	return event.Key == c1device.KeyRune && (event.Rune == 'p' || event.Rune == 'P' || event.Rune == 'v' || event.Rune == 'V')
+	return event.Key == c1device.KeyRune && (event.Rune == 'p' || event.Rune == 'P' || event.Rune == 'v' || event.Rune == 'V' || event.Rune == 'g' || event.Rune == 'G')
 }
 
 func moveSelection(current, count, delta int) int {

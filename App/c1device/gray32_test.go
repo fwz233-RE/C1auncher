@@ -46,3 +46,18 @@ func TestCanvasGray32WhiteBackground(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeGrayRegion(t *testing.T) {
+	if _, ok := NormalizeGrayRegion(nil); ok {
+		t.Fatal("nil region should not be active")
+	}
+	outside := image.Rect(300, 160, 320, 180)
+	if _, ok := NormalizeGrayRegion(&outside); ok {
+		t.Fatal("out-of-bounds region should not be active")
+	}
+	oversized := image.Rect(-10, 20, 400, 200)
+	got, ok := NormalizeGrayRegion(&oversized)
+	if !ok || got != image.Rect(0, 20, DisplayWidth, DisplayHeight) {
+		t.Fatalf("clamped region = %v (%v)", got, ok)
+	}
+}

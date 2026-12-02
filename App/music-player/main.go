@@ -74,9 +74,11 @@ func runApp() error {
 	if err != nil {
 		return fmt.Errorf("open platform: %w", err)
 	}
+	display := newMusicDisplay(platform, openMusicEPDSession())
 	player := newPlayer(nil)
 	defer func() {
 		player.Stop()
+		_ = display.Close()
 		_ = platform.Close()
 		c1device.ReturnToDesktop()
 	}()
@@ -87,12 +89,16 @@ func runApp() error {
 	if err != nil {
 		return err
 	}
+	prefs := loadDisplayPreferences(settingsPath)
+	graySupported := display.SupportsGray32()
 	state := appState{
-		tracks:  tracks,
-		current: -1,
-		volume:  volume.Value(),
-		order:   newPlaybackOrder(len(tracks), nil),
-		visual:  loadVisualMode(settingsPath),
+		tracks:        tracks,
+		current:       -1,
+		volume:        volume.Value(),
+		order:         newPlaybackOrder(len(tracks), nil),
+		visual:        prefs.Visual,
+		graySupported: graySupported,
+		grayMode:      graySupported && !prefs.GrayDisabled,
 	}
 	if len(tracks) > 0 {
 		state.cover = loadTrackCover(tracks[0].Path)
@@ -105,10 +111,18 @@ func runApp() error {
 	var lastFrame c1device.Frame
 	draw := func(initial bool) error {
 		// Full clear on entry and when audio stops/pauses; other UI updates use
-		// the fast path, including volume and visual-mode changes.
+		// partial 32-gray region updates or the fast BW path.
 		full := shouldFullRefresh(initial, previousPlaying, previousPaused, state.playing, state.paused)
+		if state.useGray32() {
+			gray := renderMusicGray32(state, face, footerFace)
+			if err := display.DrawGray32(gray, initial); err == nil {
+				previousPlaying, previousPaused = state.playing, state.paused
+				lastProgressDraw = time.Now()
+				return nil
+			}
+		}
 		lastFrame = renderMusic(state, face, footerFace)
-		if err := platform.Draw(lastFrame, full); err != nil {
+		if err := display.DrawBW(lastFrame, full); err != nil {
 			return err
 		}
 		previousPlaying, previousPaused = state.playing, state.paused
@@ -168,7 +182,7 @@ func runApp() error {
 			if motionActive(state) {
 				state.visualTick = (state.visualTick + 1) % 16
 				lastFrame = motionCache.apply(lastFrame, state)
-				if err := platform.Draw(lastFrame, false); err != nil {
+				if err := display.DrawBW(lastFrame, false); err != nil {
 					return fmt.Errorf("refresh animation: %w", err)
 				}
 			}
@@ -221,8 +235,29 @@ func runApp() error {
 				toggleShuffle()
 			case actionCycleVisual:
 				state.visual = state.visual.next()
-				if err := saveVisualMode(settingsPath, state.visual); err != nil {
+				if err := saveDisplayPreferences(settingsPath, displayPreferences{
+					Visual:       state.visual,
+					GrayDisabled: state.graySupported && !state.grayMode,
+				}); err != nil {
 					state.notice = "视效已切换，本次未能保存设置"
+				}
+			case actionToggleGray:
+				if !state.graySupported {
+					state.notice = "请更新系统核心以开启 32 灰阶"
+				} else {
+					state.grayMode = !state.grayMode
+					if state.grayMode {
+						state.visual = visualStatic
+						state.notice = "已切换为 32 灰阶模式"
+					} else {
+						state.notice = "已切换为 黑白抖动模式"
+					}
+					if err := saveDisplayPreferences(settingsPath, displayPreferences{
+						Visual:       state.visual,
+						GrayDisabled: !state.grayMode,
+					}); err != nil {
+						state.notice = "灰阶已切换，本次未能保存设置"
+					}
 				}
 			case actionVolumeDown, actionVolumeUp:
 				delta := -5

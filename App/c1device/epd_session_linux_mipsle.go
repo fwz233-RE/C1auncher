@@ -138,7 +138,18 @@ func (s *EPDSession) roundTrip(op, flags uint16, arg0 uint32, payload []byte) er
 }
 
 func (s *EPDSession) DrawStaticGray32(ranks Gray32Frame, opts GrayOptions) error {
-	return s.roundTrip(epdOpStaticGray32, uint16(opts.Clear)&3, 0, ranks[:])
+	flags := uint16(opts.Clear) & 3
+	if reg, ok := NormalizeGrayRegion(opts.Region); ok {
+		flags |= 4
+		var payload [Gray32Bytes + 8]byte
+		copy(payload[:Gray32Bytes], ranks[:])
+		binary.LittleEndian.PutUint16(payload[Gray32Bytes+0:Gray32Bytes+2], uint16(reg.Min.X))
+		binary.LittleEndian.PutUint16(payload[Gray32Bytes+2:Gray32Bytes+4], uint16(reg.Min.Y))
+		binary.LittleEndian.PutUint16(payload[Gray32Bytes+4:Gray32Bytes+6], uint16(reg.Max.X))
+		binary.LittleEndian.PutUint16(payload[Gray32Bytes+6:Gray32Bytes+8], uint16(reg.Max.Y))
+		return s.roundTrip(epdOpStaticGray32, flags, 0, payload[:])
+	}
+	return s.roundTrip(epdOpStaticGray32, flags, 0, ranks[:])
 }
 
 func (s *EPDSession) DrawFastBW(frame Frame, forceInitialWhite bool) error {

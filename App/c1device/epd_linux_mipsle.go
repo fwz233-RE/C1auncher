@@ -50,6 +50,9 @@ func (platform *devicePlatform) DrawGray32(ranks Gray32Frame, opts GrayOptions) 
 	}
 
 	args := []string{"epd", "static", "--clear", clearArg}
+	if reg, ok := NormalizeGrayRegion(opts.Region); ok {
+		args = append(args, "--region", fmt.Sprintf("%d,%d,%d,%d", reg.Min.X, reg.Min.Y, reg.Max.X, reg.Max.Y))
+	}
 	var extraFiles []*os.File
 	var dupFile *os.File
 	if rawFD := strings.TrimSpace(os.Getenv("C1_APP_LEASE_FD")); rawFD != "" {
