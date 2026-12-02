@@ -22,6 +22,7 @@ GitHub 的 [2.9.12 Release](https://github.com/fwz233-RE/C1auncher/releases/tag/
 - [`C1ancher/`](C1ancher/README.md)：主界面、启动器、应用包管理、保活守护、核心更新和测试；Windows 安装器源码仅在本地保留。
 - [`App/hello/`](App/hello/README.md)：Go 屏幕与按键示例；[`App/c1device/`](App/c1device/README.md) 提供共用设备接口。
 - [`App/book-reader/`](App/book-reader/README.md)：阅读器。
+- [`App/anki/`](App/anki/README.md)：离线类 Anki 间隔重复背单词应用（支持 Anki 导出的 TXT/TSV 词表、SM-2 算法与内置 IPA 音标点阵字库）。
 - [`App/music-player/`](App/music-player/README.md)：音乐播放器。
 - [`App/pic/`](App/pic/README.md)：图片浏览器。
 - [`App/pelican/`](App/pelican/README.md)：骑自行车的鹈鹕动画。
