@@ -4,11 +4,14 @@
 
 ## 下载与安装
 
-**当前设备核心版本为 2.9.12（更新序列 30）**，已发布到设备正式更新通道。功能与更新后的自动关机策略见 [2.9.12 版本说明](C1ancher/docs/release-2.9.12.md)，发布核验记录见 [2.9.12 发布材料](C1ancher/docs/release-2.9.12.md)。
+**当前设备核心版本为 2.10.0（更新序列 31）**，内建纯用户态 **32 灰阶与动态高刷 EPD 直驱底座** 以及 **内置中文拼音输入法（Rime + OpenCC 预编译词库）**，详见 [2.10.0 版本说明](C1ancher/docs/release-2.10.0.md)。
 
-GitHub 的 [2.9.12 Release](https://github.com/fwz233-RE/C1auncher/releases/tag/v2.9.12) 提供核心二进制、对应源码、最新普通应用发行包和可直接运行的 QEMU MIPS 模拟器离线包。模拟器在 Windows + WSL 环境中运行 C1-Slim 的 MIPS Linux 程序；真实设备更新仍使用正式更新通道。旧版 [2.0.0 Release](https://github.com/fwz233-RE/C1auncher/releases/tag/v2.0.0) 仍保留，用于获取旧版 Windows 安装包和旧版普通应用发行包。
+> **重要提示（旧版用户升级必读）**：因早期核心签名私钥已遗失，旧版设备（`2.9.12` 及以前）无法直接通过无线 OTA 升级至 `2.10.0`。请前往最新的 [C1ancher 2.10.0 Release](https://github.com/fwz233-RE/C1auncher/releases/tag/v2.10.0) 使用一键刷机工具完成一次 USB 覆盖升级；升级后设备自动切换至新签名公钥，后续可继续正常无线 OTA。
 
-安装器应整包解压，保留 EXE 和配套 `payload/`；安装会修改设备启动配置，并在确认新核心正常运行后删除原厂学习软件，操作前请阅读随包用户指南并自行备份。已有 C1ancher 的设备可通过应用管理器下载安装普通应用。
+[v2.10.0 Release](https://github.com/fwz233-RE/C1auncher/releases/tag/v2.10.0) 提供两个核心文件：
+
+- **`C1SlimInstaller-2.10.0-win-x64.exe`（Windows 一键刷机工具，推荐）**：单文件已内嵌完整的 2.10.0 签名核心固件与 ADB 工具，无需解压配套文件夹。插上数据线后自动识别 `MagicPen-*` 设备并检测当前状态，点击「确定刷入 2.10.0」即可全量更新启动器、包管理、32 灰阶引擎、内置中文输入法、新公钥与仓库配置，并自动清理 `/usr/data` 旧版本残留（保留 Wi-Fi 配置及 `/storage` 中的个人文件与已装普通应用；原厂未刷机设备会在确认新核心运行后删除 `/usr/bin/d261`）。
+- **`C1ancher-2.10.0-firmware-bundle.zip`（完整离线固件压缩包）**：包含全部 2.10.0 签名核心二进制、新公钥 `core.ed25519.pub`、仓库配置、开机 ADB 脚本、默认壁纸与 `neofetch`，以及完整 `SHA256SUMS` 校验清单。
 
 ## 从这里开始
 

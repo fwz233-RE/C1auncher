@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
-    [string]$RepositoryUrl = 'http://www.fwz233.com/c1/v2',
-    [string]$CoreRepositoryUrl = 'http://www.fwz233.com/c1/core/v1/stable',
+    [string]$RepositoryUrl = 'http://123.56.214.77/c1/v2',
+    [string]$CoreRepositoryUrl = 'http://123.56.214.77/c1/core/v1/stable',
     [Parameter(Mandatory)][string]$PublicKeyPath,
     [Parameter(Mandatory)][string]$OutputDirectory
 )
