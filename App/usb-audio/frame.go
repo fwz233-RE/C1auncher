@@ -1,6 +1,9 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 const (
 	displayWidth  = 296
@@ -40,8 +43,8 @@ func renderAudio(state audioState) frame {
 	drawText(&output, 207, 30, "48K STEREO", 1)
 	line(&output, 10, 41, 286, 41)
 
-	drawAudioCard(&output, 10, 48, 134, 66, "SPEAKER", state.speakerOn)
-	drawAudioCard(&output, 152, 48, 134, 66, "MICROPHONE", state.microphoneOn)
+	drawAudioCard(&output, 10, 48, 134, 66, "SPEAKER", state.speakerOn, state.speakerMuted)
+	drawAudioCard(&output, 152, 48, 134, 66, "MICROPHONE", state.microphoneOn, state.microphoneMuted)
 
 	line(&output, 10, 122, 286, 122)
 	if state.errorMessage != "" {
@@ -52,7 +55,7 @@ func renderAudio(state audioState) frame {
 	volume := fmtVolume(state.speakerVolume)
 	drawText(&output, 286-len(volume)*6, 126, volume, 1)
 	drawText(&output, 10, 140, "VOL +/- BACK", 1)
-	version := "V" + state.version
+	version := strings.ToUpper("V" + state.version)
 	drawText(&output, 286-len(version)*6, 140, version, 1)
 	return output
 }
@@ -61,13 +64,17 @@ func fmtVolume(value int) string {
 	return fmt.Sprintf("VOL %d", value)
 }
 
-func drawAudioCard(output *frame, x, y, width, height int, title string, enabled bool) {
+func drawAudioCard(output *frame, x, y, width, height int, title string, enabled, muted bool) {
 	strokeRect(output, x, y, width, height)
 	fillRect(output, x+1, y+1, width-2, 17)
 	drawTextInverted(output, x+7, y+6, title, 1)
 	status := "OFF"
 	if enabled {
-		status = "ON"
+		if muted {
+			status = "MUTE"
+		} else {
+			status = "ON"
+		}
 	}
 	drawText(output, x+9, y+28, status, 2)
 	if title == "SPEAKER" {
