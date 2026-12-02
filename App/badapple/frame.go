@@ -1,5 +1,7 @@
 package main
 
+import "c1device"
+
 // Tiny original bitmap glyphs keep error/help screens independent of font files.
 var glyphs = map[rune][7]byte{
 	'A': {14, 17, 17, 31, 17, 17, 17}, 'B': {30, 17, 17, 30, 17, 17, 30},
@@ -70,4 +72,19 @@ func banner(f *frame, s string) {
 		}
 	}
 	text(f, 4, height-12, s, 1)
+}
+
+func frameToGray32(f frame) c1device.Gray32Frame {
+	var g c1device.Gray32Frame
+	for y := 0; y < height; y++ {
+		rowOff := (y / 8) * width
+		mask := byte(0x80 >> uint(y%8))
+		dstOff := y * width
+		for x := 0; x < width; x++ {
+			if f[rowOff+x]&mask != 0 {
+				g[dstOff+x] = 31
+			}
+		}
+	}
+	return g
 }

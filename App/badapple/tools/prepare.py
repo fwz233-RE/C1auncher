@@ -82,7 +82,7 @@ def render_frame(image: Image.Image, threshold: int = 128) -> Image.Image:
         size = (WIDTH, max(1, image.height * WIDTH // image.width))
     else:
         size = (max(1, image.width * HEIGHT // image.height), HEIGHT)
-    image = image.resize(size, Image.Resampling.LANCZOS)
+    image = image.resize(size, getattr(Image, "Resampling", Image).LANCZOS)
     canvas = Image.new("L", (WIDTH, HEIGHT), 255)
     canvas.paste(image, ((WIDTH - size[0]) // 2, (HEIGHT - size[1]) // 2))
     # Values strictly below the threshold are black. There is no dithering.

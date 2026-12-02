@@ -250,3 +250,52 @@ func TestReadDetectsPostOpenTruncation(t *testing.T) {
 		t.Fatal("short read accepted")
 	}
 }
+
+func TestFrameToGray32(t *testing.T) {
+	var f frame
+	pixel(&f, 0, 0, true)
+	pixel(&f, 295, 151, true)
+	g := frameToGray32(f)
+	if g[0] != 31 || g[1] != 0 || g[len(g)-1] != 31 {
+		t.Fatalf("unexpected gray32 values: first=%d second=%d last=%d", g[0], g[1], g[len(g)-1])
+	}
+}
+
+type fakeDynamicDisplay struct {
+	fakeDisplay
+	dynDrawn []frame
+	dynEnded int
+}
+
+func (d *fakeDynamicDisplay) drawDynamic(f frame) error {
+	d.dynDrawn = append(d.dynDrawn, f)
+	return d.err
+}
+func (d *fakeDynamicDisplay) endDynamic() error              { d.dynEnded++; return nil }
+func (d *fakeDynamicDisplay) defaultInterval() time.Duration { return 33 * time.Millisecond }
+
+func TestDynamicDisplayLifecycle(t *testing.T) {
+	d := &fakeDynamicDisplay{fakeDisplay: fakeDisplay{keys: make(chan uint16, 8)}}
+	old := createDisplay
+	createDisplay = func() (display, error) { return d, nil }
+	t.Cleanup(func() { createDisplay = old })
+	t.Setenv("C1_C1ANCHER_TERMINAL", "")
+
+	// Pause, full clean, resume, help, exit.
+	for _, k := range []uint16{57, 19, 57, 35, 102} {
+		d.keys <- k
+	}
+	err := play(context.Background(), options{path: testAsset(t, 10, 10, 1), loop: true})
+	if err != nil || !d.closed {
+		t.Fatalf("err=%v closed=%v", err, d.closed)
+	}
+	if len(d.dynDrawn) < 2 {
+		t.Fatalf("expected dynamic draws on start and resume, got %d", len(d.dynDrawn))
+	}
+	if d.dynEnded < 2 {
+		t.Fatalf("expected endDynamic on pause/help, got %d", d.dynEnded)
+	}
+	if len(d.drawn) < 2 {
+		t.Fatalf("expected static draws on pause/clean/help, got %d", len(d.drawn))
+	}
+}

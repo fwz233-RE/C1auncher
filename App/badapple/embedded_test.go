@@ -17,7 +17,7 @@ func TestEmbeddedAnimation(t *testing.T) {
 	if a.file != nil {
 		t.Fatal("built-in animation opened an external file")
 	}
-	if a.count != 439 || a.fpsNum != 2 || a.fpsDen != 1 || a.duration() != 219500*time.Millisecond {
+	if a.count != 2191 || a.fpsNum != 10 || a.fpsDen != 1 || a.duration() != 219100*time.Millisecond {
 		t.Fatalf("unexpected bundled animation metadata: %+v", a)
 	}
 	var first frame
