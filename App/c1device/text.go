@@ -231,6 +231,10 @@ var imageDither = [4][4]uint8{
 }
 
 func (canvas *Canvas) DrawLine(x0, y0, x1, y1 int) {
+	canvas.DrawLineGray(x0, y0, x1, y1, 0)
+}
+
+func (canvas *Canvas) DrawLineGray(x0, y0, x1, y1 int, gray uint8) {
 	dx, sx := abs(x1-x0), -1
 	if x0 < x1 {
 		sx = 1
@@ -241,7 +245,7 @@ func (canvas *Canvas) DrawLine(x0, y0, x1, y1 int) {
 	}
 	err := dx + dy
 	for {
-		canvas.setBlack(x0, y0)
+		canvas.setGray(x0, y0, gray)
 		if x0 == x1 && y0 == y1 {
 			return
 		}
@@ -258,14 +262,18 @@ func (canvas *Canvas) DrawLine(x0, y0, x1, y1 int) {
 }
 
 func (canvas *Canvas) DrawRect(rect image.Rectangle) {
+	canvas.DrawRectGray(rect, 0)
+}
+
+func (canvas *Canvas) DrawRectGray(rect image.Rectangle, gray uint8) {
 	rect = rect.Intersect(canvas.image.Bounds())
 	if rect.Empty() {
 		return
 	}
-	canvas.DrawLine(rect.Min.X, rect.Min.Y, rect.Max.X-1, rect.Min.Y)
-	canvas.DrawLine(rect.Min.X, rect.Max.Y-1, rect.Max.X-1, rect.Max.Y-1)
-	canvas.DrawLine(rect.Min.X, rect.Min.Y, rect.Min.X, rect.Max.Y-1)
-	canvas.DrawLine(rect.Max.X-1, rect.Min.Y, rect.Max.X-1, rect.Max.Y-1)
+	canvas.DrawLineGray(rect.Min.X, rect.Min.Y, rect.Max.X-1, rect.Min.Y, gray)
+	canvas.DrawLineGray(rect.Min.X, rect.Max.Y-1, rect.Max.X-1, rect.Max.Y-1, gray)
+	canvas.DrawLineGray(rect.Min.X, rect.Min.Y, rect.Min.X, rect.Max.Y-1, gray)
+	canvas.DrawLineGray(rect.Max.X-1, rect.Min.Y, rect.Max.X-1, rect.Max.Y-1, gray)
 }
 
 func (canvas *Canvas) InvertRect(rect image.Rectangle) {
@@ -316,10 +324,14 @@ func (canvas *Canvas) DrawScrollIndicator(x, top, bottom, selected, count int) {
 }
 
 func (canvas *Canvas) FillRect(rect image.Rectangle) {
+	canvas.FillRectGray(rect, 0)
+}
+
+func (canvas *Canvas) FillRectGray(rect image.Rectangle, gray uint8) {
 	rect = rect.Intersect(canvas.image.Bounds())
 	for y := rect.Min.Y; y < rect.Max.Y; y++ {
 		for x := rect.Min.X; x < rect.Max.X; x++ {
-			canvas.setBlack(x, y)
+			canvas.setGray(x, y, gray)
 		}
 	}
 }
@@ -339,8 +351,12 @@ func (canvas *Canvas) Frame(threshold uint8) Frame {
 }
 
 func (canvas *Canvas) setBlack(x, y int) {
+	canvas.setGray(x, y, 0)
+}
+
+func (canvas *Canvas) setGray(x, y int, gray uint8) {
 	if image.Pt(x, y).In(canvas.image.Bounds()) {
-		canvas.image.SetGray(x, y, color.Gray{Y: 0})
+		canvas.image.SetGray(x, y, color.Gray{Y: gray})
 	}
 }
 

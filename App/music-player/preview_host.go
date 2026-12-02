@@ -111,8 +111,60 @@ func handlePreview(args []string) (bool, error) {
 			}
 		}
 	}
-	fmt.Printf("Rendered %d one-bit panel previews in %s (title line height=%d, small=%d)\n", len(samples), args[1], face.LineHeight(), small.LineHeight())
+	graySamples := []struct {
+		name  string
+		state appState
+	}{
+		{"09-static-gray32", appState{
+			tracks: []Track{{Path: "summer.mp3", Title: "夏日的风"}, {Path: "night.flac", Title: "在每一个安静的夜晚想起你"}},
+			current: 0, selected: 0, playing: true, position: 83 * time.Second, duration: 237 * time.Second, volume: 50,
+			graySupported: true, grayMode: true,
+		}},
+		{"10-album-gray32", appState{
+			tracks: []Track{{Path: "summer.mp3", Title: "夏日的风"}, {Path: "night.flac", Title: "在每一个安静的夜晚想起你"}},
+			current: 0, selected: 0, playing: true, position: 83 * time.Second, duration: 237 * time.Second, volume: 50,
+			cover: previewAlbum(), graySupported: true, grayMode: true,
+		}},
+	}
+	for _, sample := range graySamples {
+		ranks := renderMusicGray32(sample.state, face, small)
+		for _, scale := range []int{1, 3} {
+			name := sample.name + ".png"
+			if scale > 1 {
+				name = sample.name + "@3x.png"
+			}
+			output, err := os.Create(filepath.Join(args[1], name))
+			if err != nil {
+				return true, err
+			}
+			err = png.Encode(output, previewGray32Frame(ranks, scale))
+			closeErr := output.Close()
+			if err != nil {
+				return true, err
+			}
+			if closeErr != nil {
+				return true, closeErr
+			}
+		}
+	}
+	fmt.Printf("Rendered %d one-bit and %d gray32 panel previews in %s (title line height=%d, small=%d)\n", len(samples), len(graySamples), args[1], face.LineHeight(), small.LineHeight())
 	return true, nil
+}
+
+func previewGray32Frame(ranks c1device.Gray32Frame, scale int) *image.Gray {
+	out := image.NewGray(image.Rect(0, 0, c1device.DisplayWidth*scale, c1device.DisplayHeight*scale))
+	for y := 0; y < out.Bounds().Dy(); y++ {
+		for x := 0; x < out.Bounds().Dx(); x++ {
+			px, py := x/scale, y/scale
+			rank := int(ranks[py*c1device.DisplayWidth+px])
+			if rank > 31 {
+				rank = 31
+			}
+			lum := uint8(255 - rank*255/31)
+			out.SetGray(x, y, color.Gray{Y: lum})
+		}
+	}
+	return out
 }
 
 func previewFrame(frame c1device.Frame, scale int) *image.Gray {

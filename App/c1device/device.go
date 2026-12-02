@@ -1,5 +1,7 @@
 package c1device
 
+import "image"
+
 const (
 	DisplayWidth  = 296
 	DisplayHeight = 152
@@ -22,7 +24,21 @@ const (
 )
 
 type GrayOptions struct {
-	Clear GrayClearMode
+	Clear  GrayClearMode
+	Region *image.Rectangle
+}
+
+// NormalizeGrayRegion intersects r with the 296x152 panel bounds and returns
+// whether the resulting region is a valid non-empty sub-rectangle.
+func NormalizeGrayRegion(r *image.Rectangle) (image.Rectangle, bool) {
+	if r == nil {
+		return image.Rectangle{}, false
+	}
+	clamped := r.Canon().Intersect(image.Rect(0, 0, DisplayWidth, DisplayHeight))
+	if clamped.Empty() {
+		return image.Rectangle{}, false
+	}
+	return clamped, true
 }
 
 type Gray32Platform interface {

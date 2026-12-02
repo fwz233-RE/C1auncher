@@ -8,6 +8,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"math"
 	"os"
 	"runtime/debug"
 
@@ -48,6 +49,9 @@ func loadTrackCover(path string) image.Image {
 	}
 	_ = os.Remove(artworkCachePath(path))
 	location, ok := locateID3Artwork(file)
+	if !ok {
+		location, ok = locateFLACArtwork(file)
+	}
 	if !ok {
 		return defaultCover()
 	}
@@ -224,12 +228,180 @@ func descriptionEndOffset(body []byte, start int, encoding byte) int {
 	return -1
 }
 
+func locateFLACArtwork(reader io.ReaderAt) (artworkLocation, bool) {
+	magic := make([]byte, 4)
+	if _, err := reader.ReadAt(magic, 0); err != nil || !bytes.Equal(magic, []byte("fLaC")) {
+		return artworkLocation{}, false
+	}
+	var offset int64 = 4
+	header := make([]byte, 4)
+	for blocks := 0; blocks < 128; blocks++ {
+		if _, err := reader.ReadAt(header, offset); err != nil {
+			return artworkLocation{}, false
+		}
+		last := header[0]&0x80 != 0
+		blockType := header[0] & 0x7f
+		blockLen := int64(header[1])<<16 | int64(header[2])<<8 | int64(header[3])
+		bodyOffset := offset + 4
+		if blockLen < 0 || blockLen > maxID3TagSize {
+			return artworkLocation{}, false
+		}
+		if blockType == 6 && blockLen >= 32 {
+			if loc, ok := locateFLACPictureBody(reader, bodyOffset, blockLen); ok {
+				return loc, true
+			}
+		}
+		if last {
+			return artworkLocation{}, false
+		}
+		offset = bodyOffset + blockLen
+	}
+	return artworkLocation{}, false
+}
+
+func locateFLACPictureBody(reader io.ReaderAt, bodyOffset, bodySize int64) (artworkLocation, bool) {
+	metaSize := bodySize
+	if metaSize > maxArtworkMetadata {
+		metaSize = maxArtworkMetadata
+	}
+	meta := make([]byte, metaSize)
+	if _, err := reader.ReadAt(meta, bodyOffset); err != nil {
+		return artworkLocation{}, false
+	}
+	if len(meta) < 32 {
+		return artworkLocation{}, false
+	}
+	// Layout: u32 type, u32 mimeLen, mime, u32 descLen, desc, u32*4 (w,h,depth,colors), u32 dataLen, data
+	mimeLen := int64(binary.BigEndian.Uint32(meta[4:8]))
+	pos := 8 + mimeLen
+	if mimeLen < 0 || pos+4 > int64(len(meta)) {
+		return artworkLocation{}, false
+	}
+	descLen := int64(binary.BigEndian.Uint32(meta[pos : pos+4]))
+	pos += 4 + descLen
+	if descLen < 0 || pos+20 > int64(len(meta)) {
+		return artworkLocation{}, false
+	}
+	dataLen := int64(binary.BigEndian.Uint32(meta[pos+16 : pos+20]))
+	dataStart := pos + 20
+	if dataLen <= 0 || dataLen > maxArtworkSize || dataStart+dataLen > bodySize {
+		return artworkLocation{}, false
+	}
+	loc := artworkLocation{offset: bodyOffset + dataStart, size: dataLen}
+	sig := make([]byte, 8)
+	n, _ := reader.ReadAt(sig, loc.offset)
+	if !isSupportedImage(sig[:n]) {
+		return artworkLocation{}, false
+	}
+	return loc, true
+}
+
 func isSupportedImage(data []byte) bool {
 	return bytes.HasPrefix(data, []byte("\xff\xd8\xff")) || bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n"))
 }
 
+var (
+	cachedDefaultCover       = recordArtwork(0, false)
+	cachedDefaultCoverGray32 = buildDefaultCoverGray32()
+)
+
 func defaultCover() image.Image {
-	return recordArtwork(0, false)
+	return cachedDefaultCover
+}
+
+func isDefaultCover(img image.Image) bool {
+	return img == nil || img == cachedDefaultCover
+}
+
+func defaultCoverGray32() *image.Gray {
+	return cachedDefaultCoverGray32
+}
+
+// A smooth 32-level grayscale turntable sleeve illustration for tracks without
+// embedded album art: soft drop shadow, shaded vinyl grooves, and metallic arm.
+func buildDefaultCoverGray32() *image.Gray {
+	art := image.NewGray(image.Rect(0, 0, defaultCoverSize, defaultCoverSize))
+	fillCover(art, 250)
+	// Soft sleeve frame corners
+	artLine(art, 0, 0, 10, 0, 110)
+	artLine(art, 0, 0, 0, 10, 110)
+	artLine(art, 97, 87, 97, 97, 110)
+	artLine(art, 87, 97, 97, 97, 110)
+	// Smooth drop shadow under the vinyl platter
+	for y := 6; y < 96; y++ {
+		for x := 6; x < 96; x++ {
+			dx, dy := x-49, y-53
+			dist2 := dx*dx + dy*dy
+			if dist2 < 41*41 {
+				shade := uint8(205)
+				if dist2 < 36*36 {
+					shade = 188
+				}
+				art.SetGray(x, y, color.Gray{Y: shade})
+			}
+		}
+	}
+	// Shaded vinyl disc with directional sheen and fine grooves
+	for y := 4; y < 92; y++ {
+		for x := 4; x < 92; x++ {
+			dx, dy := x-45, y-47
+			dist2 := dx*dx + dy*dy
+			if dist2 > 40*40 {
+				continue
+			}
+			var lum uint8
+			switch {
+			case dist2 > 38*38:
+				lum = 22
+			case dist2 <= 3*3:
+				lum = 250
+			case dist2 <= 14*14:
+				// Center vinyl label in warm mid-gray with crisp rim
+				if dist2 > 12*12 {
+					lum = 35
+				} else {
+					lum = 155
+				}
+			default:
+				// Vinyl surface: smooth diagonal specular sheen + fine concentric grooves
+				dist := math.Sqrt(float64(dist2))
+				angle := math.Atan2(float64(dy), float64(dx))
+				sheen := math.Cos(2.0 * (angle + math.Pi/4.0)) // smooth +1 along top-right/bottom-left
+				base := 58.0 + 30.0*sheen
+				groove := math.Sin(dist * 2.1)
+				base += 9.0 * groove
+				if base < 20 {
+					base = 20
+				} else if base > 120 {
+					base = 120
+				}
+				lum = uint8(base)
+			}
+			art.SetGray(x, y, color.Gray{Y: lum})
+		}
+	}
+	// Label indicator notch
+	for r := 7; r <= 10; r++ {
+		art.SetGray(45+r/2, 47-r, color.Gray{Y: 245})
+	}
+	// Tonearm white halo for clean separation, then dark metal arm & pivot
+	for offset := -2; offset <= 2; offset++ {
+		artLine(art, 86+offset, 12, 86+offset, 49, 248)
+		artLine(art, 86+offset, 49, 72+offset, 66, 248)
+	}
+	artLine(art, 85, 12, 85, 49, 130)
+	artLine(art, 86, 12, 86, 49, 25)
+	artLine(art, 85, 49, 71, 66, 130)
+	artLine(art, 86, 49, 72, 66, 25)
+	fillCoverCircle(art, 86, 12, 5, 140)
+	fillCoverCircle(art, 86, 12, 4, 30)
+	fillCoverCircle(art, 86, 12, 2, 225)
+	for offset := -1; offset <= 1; offset++ {
+		artLine(art, 74+offset, 62, 68+offset, 68, 20)
+	}
+	artLine(art, 6, 94, 35, 94, 120)
+	artLine(art, 6, 91, 17, 91, 165)
+	return art
 }
 
 func fillCover(cover *image.Gray, value uint8) {

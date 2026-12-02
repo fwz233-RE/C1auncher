@@ -56,30 +56,33 @@ func shouldDrawProgress(state appState, last, now time.Time) bool {
 	return state.playing && !state.paused && (last.IsZero() || now.Sub(last) >= progressInterval(state.visual))
 }
 
-func loadVisualMode(path string) visualMode {
+type displayPreferences struct {
+	Visual       visualMode `json:"visual"`
+	GrayDisabled bool       `json:"gray_disabled,omitempty"`
+}
+
+func loadDisplayPreferences(path string) displayPreferences {
 	file, err := os.Open(path)
 	if err != nil {
-		return visualStatic
+		return displayPreferences{}
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil || info.Size() > 256 {
-		return visualStatic
+		return displayPreferences{}
 	}
-	var settings struct {
-		Visual visualMode `json:"visual"`
-	}
+	var settings displayPreferences
 	if json.NewDecoder(file).Decode(&settings) != nil || settings.Visual >= visualModeCount {
-		return visualStatic
+		return displayPreferences{}
 	}
-	return settings.Visual
+	return settings
 }
 
-func saveVisualMode(path string, mode visualMode) error {
+func saveDisplayPreferences(path string, prefs displayPreferences) error {
 	if err := c1device.RequireStoragePath(path); err != nil {
 		return err
 	}
-	if mode >= visualModeCount {
+	if prefs.Visual >= visualModeCount {
 		return os.ErrInvalid
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -90,9 +93,7 @@ func saveVisualMode(path string, mode visualMode) error {
 		return err
 	}
 	defer os.Remove(temporary.Name())
-	err = json.NewEncoder(temporary).Encode(struct {
-		Visual visualMode `json:"visual"`
-	}{mode})
+	err = json.NewEncoder(temporary).Encode(prefs)
 	if err == nil {
 		err = temporary.Sync()
 	}
@@ -103,6 +104,16 @@ func saveVisualMode(path string, mode visualMode) error {
 		return err
 	}
 	return replaceArtworkCache(temporary.Name(), path)
+}
+
+func loadVisualMode(path string) visualMode {
+	return loadDisplayPreferences(path).Visual
+}
+
+func saveVisualMode(path string, mode visualMode) error {
+	prefs := loadDisplayPreferences(path)
+	prefs.Visual = mode
+	return saveDisplayPreferences(path, prefs)
 }
 
 // A small monochrome turntable illustration: fine concentric grooves, a
