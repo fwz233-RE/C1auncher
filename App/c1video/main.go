@@ -44,7 +44,7 @@ func resolveResponseTablePath() string {
 			return p
 		}
 	}
-	return candidates[0]
+	return "/storage/c1/share/c1epd/pixel_response.bin"
 }
 
 func renderVideoList(items []VideoItem, selected int, notice string, face *c1device.Face) c1device.Frame {

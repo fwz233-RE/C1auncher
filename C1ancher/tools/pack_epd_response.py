@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""Pack a 32x32800 uint16 pixel_response C header into a verified C1RESP01 binary."""
+"""Pack a 32x32800 uint16 pixel_response C header into a verified C1RESP01 binary
+(optionally gzip-compressed deterministically for embedding inside C1ancher)."""
 
+import argparse
+import gzip
 import hashlib
 import re
 import struct
@@ -13,6 +16,8 @@ ROWS = 32
 COLS = 32800
 EXPECTED_COUNT = ROWS * COLS
 PAYLOAD_BYTES = EXPECTED_COUNT * 2
+HEADER_BYTES = 48
+FILE_BYTES = HEADER_BYTES + PAYLOAD_BYTES
 
 
 def parse_u16_header(path: Path) -> bytes:
@@ -31,22 +36,40 @@ def parse_u16_header(path: Path) -> bytes:
     return struct.pack(f"<{EXPECTED_COUNT}H", *values)
 
 
-def main() -> int:
-    if len(sys.argv) != 3:
-        print(f"usage: {sys.argv[0]} INPUT_PIXEL_RESPONSE.h OUTPUT_PIXEL_RESPONSE.bin", file=sys.stderr)
-        return 2
-    src = Path(sys.argv[1])
-    dst = Path(sys.argv[2])
-    payload = parse_u16_header(src)
+def pack_c1resp01(payload: bytes) -> tuple[bytes, str]:
     if len(payload) != PAYLOAD_BYTES:
-        raise RuntimeError("unexpected payload length")
+        raise RuntimeError(f"unexpected payload length: {len(payload)}")
     digest = hashlib.sha256(payload).digest()
     header = MAGIC + struct.pack("<II", VERSION, PAYLOAD_BYTES) + digest
-    if len(header) != 48:
+    if len(header) != HEADER_BYTES:
         raise RuntimeError("unexpected header length")
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    dst.write_bytes(header + payload)
-    print(f"packed {dst} ({len(header) + len(payload)} bytes, sha256={digest.hex()})")
+    return header + payload, digest.hex()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("input", type=Path, help="Input pixel_response.h C header")
+    parser.add_argument("output", type=Path, help="Output .bin or .bin.gz path")
+    parser.add_argument("--gzip", action="store_true",
+                        help="Write deterministic gzip-compressed C1RESP01 binary (auto-enabled if output ends with .gz)")
+    args = parser.parse_args()
+
+    payload = parse_u16_header(args.input)
+    blob, payload_sha = pack_c1resp01(payload)
+    use_gzip = args.gzip or args.output.name.endswith(".gz")
+
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    if use_gzip:
+        gz_bytes = gzip.compress(blob, compresslevel=9, mtime=0)
+        args.output.write_bytes(gz_bytes)
+        gz_sha = hashlib.sha256(gz_bytes).hexdigest()
+        print(
+            f"packed {args.output} ({len(gz_bytes)} gz bytes -> {len(blob)} raw bytes, "
+            f"payload_sha256={payload_sha}, gz_sha256={gz_sha})"
+        )
+    else:
+        args.output.write_bytes(blob)
+        print(f"packed {args.output} ({len(blob)} bytes, sha256={payload_sha})")
     return 0
 
 

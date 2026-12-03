@@ -126,6 +126,25 @@ if ($RequireImeBundle -and -not $imeEmbedded) {
     throw 'C1ancher was built without the embedded Chinese IME bundle.'
 }
 
+$epdMetaPath = Join-Path $projectRoot 'build\target\epd-response-meta.h'
+$epdEmbedded = $false
+if (Test-Path -LiteralPath $epdMetaPath) {
+    $epdMeta = Get-Content -Raw -LiteralPath $epdMetaPath
+    if ($epdMeta -match '#define\s+C1_EPD_RESPONSE_EMBEDDED\s+1') {
+        $epdEmbedded = $true
+        if ($epdMeta -match '#define\s+C1_EPD_RESPONSE_BIN_SHA256\s+"([0-9a-f]{64})"') {
+            $buildInfo += "C1ancher_epd_response_sha256=$($Matches[1])"
+        }
+        if ($epdMeta -match '#define\s+C1_EPD_RESPONSE_GZ_SIZE\s+(\d+)UL') {
+            $buildInfo += "C1ancher_epd_response_gz_size_bytes=$($Matches[1])"
+        }
+    }
+}
+$buildInfo += "C1ancher_epd_response_embedded=$(if ($epdEmbedded) { 1 } else { 0 })"
+if ((Test-Path -LiteralPath (Join-Path $projectRoot 'src\epd\pixel_response.bin.gz')) -and -not $epdEmbedded) {
+    throw 'C1ancher was built without the embedded EPD response table.'
+}
+
 $neofetchRoot = Join-Path $projectRoot 'third_party\neofetch'
 foreach ($name in @('neofetch', 'neofetch.upstream', 'c1-config.conf', 'c1-logo.txt', 'LICENSE.md')) {
     $path = Join-Path $neofetchRoot $name

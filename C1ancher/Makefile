@@ -75,6 +75,7 @@ SOURCES := \
 	src/security/sha256.c \
 	src/epd/engine.c \
 	src/epd/hw.c \
+	src/epd/response_bundle.c \
 	src/epd/cli.c
 
 TSM_SOURCES := \
@@ -228,7 +229,7 @@ HOST_UPDATE_SIGN_SOURCES := \
 	third_party/ed25519/sign.c
 
 IME_DIR := ../term-ime/integration
-TARGET_OBJECTS := $(BUILD_DIR)/target/ime-client.o $(BUILD_DIR)/target/src/ime/ime_bundle_blob.o $(addprefix $(BUILD_DIR)/target/,$(SOURCES:.c=.o))
+TARGET_OBJECTS := $(BUILD_DIR)/target/ime-client.o $(BUILD_DIR)/target/src/ime/ime_bundle_blob.o $(BUILD_DIR)/target/src/epd/response_blob.o $(addprefix $(BUILD_DIR)/target/,$(SOURCES:.c=.o))
 TARGET_TSM_OBJECTS := $(addprefix $(BUILD_DIR)/target/,$(TSM_SOURCES:.c=.o))
 HOST_TEST_OBJECTS := $(BUILD_DIR)/host/ime-client.o $(addprefix $(BUILD_DIR)/host/,$(HOST_TEST_SOURCES:.c=.o))
 HOST_TSM_OBJECTS := $(addprefix $(BUILD_DIR)/host/,$(TSM_SOURCES:.c=.o))
@@ -326,6 +327,47 @@ $(IME_BUNDLE_META): $(IME_BUNDLE_ARCHIVE)
 $(BUILD_DIR)/target/src/ime/ime_bundle.o: private CPPFLAGS += -DC1_IME_BUNDLE_META_HEADER=\"$(abspath $(IME_BUNDLE_META))\"
 $(BUILD_DIR)/target/src/ime/ime_bundle.o: $(IME_BUNDLE_META)
 $(BUILD_DIR)/target/src/ime/ime_bundle_blob.o: src/ime/ime_bundle_blob.S
+	@mkdir -p $(dir $@)
+	$(CC) $(TARGET_CFLAGS) -c $< -o $@
+endif
+
+# Built-in dynamic EPD pixel response table: embedded into C1ancher .rodata via .incbin
+# so standard 4-component core OTA provisions /storage/c1/share/c1epd/pixel_response.bin.
+C1_EPD_RESPONSE_GZ ?= src/epd/pixel_response.bin.gz
+C1_EPD_RESPONSE_BUNDLE ?= auto
+ifeq ($(C1_EPD_RESPONSE_BUNDLE),auto)
+EPD_RESPONSE_ACTIVE := $(if $(wildcard $(C1_EPD_RESPONSE_GZ)),1,0)
+else
+EPD_RESPONSE_ACTIVE := $(C1_EPD_RESPONSE_BUNDLE)
+endif
+EPD_RESPONSE_ARCHIVE := $(BUILD_DIR)/target/epd-response.bin.gz
+EPD_RESPONSE_META := $(BUILD_DIR)/target/epd-response-meta.h
+
+ifeq ($(EPD_RESPONSE_ACTIVE),1)
+$(EPD_RESPONSE_ARCHIVE): $(C1_EPD_RESPONSE_GZ) scripts/pack-epd-response-bundle.py
+	@mkdir -p $(dir $@)
+	python3 scripts/pack-epd-response-bundle.py \
+		--input-gz "$(C1_EPD_RESPONSE_GZ)" \
+		--out-gz "$(EPD_RESPONSE_ARCHIVE)" \
+		--out-meta "$(EPD_RESPONSE_META)"
+$(EPD_RESPONSE_META): $(EPD_RESPONSE_ARCHIVE)
+	@test -f $@
+$(BUILD_DIR)/target/src/epd/response_bundle.o: private CPPFLAGS += -DC1_EPD_RESPONSE_META_HEADER=\"$(abspath $(EPD_RESPONSE_META))\"
+$(BUILD_DIR)/target/src/epd/response_bundle.o: $(EPD_RESPONSE_META)
+$(BUILD_DIR)/target/src/epd/response_blob.o: src/epd/response_blob.S $(EPD_RESPONSE_ARCHIVE)
+	@mkdir -p $(dir $@)
+	$(CC) $(TARGET_CFLAGS) -DC1_EPD_RESPONSE_GZ_PATH=\"$(abspath $(EPD_RESPONSE_ARCHIVE))\" -c $< -o $@
+else
+$(EPD_RESPONSE_ARCHIVE): scripts/pack-epd-response-bundle.py
+	@mkdir -p $(dir $@)
+	python3 scripts/pack-epd-response-bundle.py --empty \
+		--out-gz "$(EPD_RESPONSE_ARCHIVE)" \
+		--out-meta "$(EPD_RESPONSE_META)"
+$(EPD_RESPONSE_META): $(EPD_RESPONSE_ARCHIVE)
+	@test -f $@
+$(BUILD_DIR)/target/src/epd/response_bundle.o: private CPPFLAGS += -DC1_EPD_RESPONSE_META_HEADER=\"$(abspath $(EPD_RESPONSE_META))\"
+$(BUILD_DIR)/target/src/epd/response_bundle.o: $(EPD_RESPONSE_META)
+$(BUILD_DIR)/target/src/epd/response_blob.o: src/epd/response_blob.S
 	@mkdir -p $(dir $@)
 	$(CC) $(TARGET_CFLAGS) -c $< -o $@
 endif
@@ -739,8 +781,22 @@ $(BUILD_DIR)/host-display-tests: tests/test_display.c src/hal/linux/display.c sr
 display-test: $(BUILD_DIR)/host-display-tests
 	$(BUILD_DIR)/host-display-tests
 
-$(BUILD_DIR)/host-epd-tests: tests/test_epd.c src/epd/engine.c src/epd/hw.c src/platform/app_lease.c src/security/sha256.c $(PROJECT_HEADERS) | $(BUILD_DIR)
-	$(HOST_CC) $(CPPFLAGS) $(COMMON_CFLAGS) tests/test_epd.c src/epd/engine.c src/epd/hw.c src/platform/app_lease.c src/security/sha256.c -Wl,--gc-sections -o $@
+$(BUILD_DIR)/host/epd-response-fixture.bin.gz: $(C1_EPD_RESPONSE_GZ) scripts/pack-epd-response-bundle.py | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	python3 scripts/pack-epd-response-bundle.py \
+		--input-gz "$(C1_EPD_RESPONSE_GZ)" \
+		--out-gz "$(BUILD_DIR)/host/epd-response-fixture.bin.gz" \
+		--out-meta "$(BUILD_DIR)/host/epd-response-fixture-meta.h"
+
+$(BUILD_DIR)/host/epd-response-fixture-meta.h: $(BUILD_DIR)/host/epd-response-fixture.bin.gz
+	@test -f $@
+
+$(BUILD_DIR)/host/epd-response-fixture-blob.o: src/epd/response_blob.S $(BUILD_DIR)/host/epd-response-fixture.bin.gz
+	@mkdir -p $(dir $@)
+	$(HOST_CC) -DC1_EPD_RESPONSE_GZ_PATH=\"$(abspath $(BUILD_DIR)/host/epd-response-fixture.bin.gz)\" -c $< -o $@
+
+$(BUILD_DIR)/host-epd-tests: tests/test_epd.c src/epd/engine.c src/epd/hw.c src/epd/response_bundle.c src/platform/app_lease.c src/security/sha256.c $(BUILD_DIR)/host/epd-response-fixture-blob.o $(BUILD_DIR)/host/epd-response-fixture-meta.h $(PROJECT_HEADERS) | $(BUILD_DIR)
+	$(HOST_CC) $(CPPFLAGS) $(COMMON_CFLAGS) -DC1_EPD_RESPONSE_META_HEADER=\"$(abspath $(BUILD_DIR)/host/epd-response-fixture-meta.h)\" tests/test_epd.c src/epd/engine.c src/epd/hw.c src/epd/response_bundle.c src/platform/app_lease.c src/security/sha256.c $(BUILD_DIR)/host/epd-response-fixture-blob.o -Wl,--gc-sections -o $@
 
 epd-test: $(BUILD_DIR)/host-epd-tests
 	$(BUILD_DIR)/host-epd-tests

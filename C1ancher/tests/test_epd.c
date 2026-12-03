@@ -4,10 +4,14 @@
 #include "security/sha256.h"
 
 #include <assert.h>
+#include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 typedef struct {
@@ -261,11 +265,144 @@ static void test_response_loader(void)
     free(buf);
 }
 
+static void remove_tree_recursive(const char *path)
+{
+    struct stat st;
+    if (lstat(path, &st) != 0) return;
+    if (!S_ISDIR(st.st_mode) || S_ISLNK(st.st_mode)) {
+        (void)unlink(path);
+        return;
+    }
+    (void)chmod(path, 0700);
+    DIR *dir = opendir(path);
+    if (dir) {
+        struct dirent *entry;
+        while ((entry = readdir(dir)) != NULL) {
+            char child[PATH_MAX];
+            if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+            (void)snprintf(child, sizeof(child), "%s/%s", path, entry->d_name);
+            remove_tree_recursive(child);
+        }
+        (void)closedir(dir);
+    }
+    (void)rmdir(path);
+}
+
+static void test_embedded_response_bundle(void)
+{
+    char root[] = "/tmp/c1epd-bundle-test-XXXXXX";
+    char share_dir[256], dest[512], stale[512], decoy[256], out_path[512];
+    char err[256] = "";
+    c1_epd_response_bundle_config cfg;
+    c1_epd_response_map map;
+    struct stat st_before, st_after;
+
+    assert(c1_epd_response_embedded());
+    assert(strlen(c1_epd_response_digest()) == 64U);
+    assert(c1_epd_response_gz_size() > 0U);
+
+    assert(mkdtemp(root) != NULL);
+    (void)snprintf(share_dir, sizeof(share_dir), "%s/share/c1epd", root);
+    (void)snprintf(dest, sizeof(dest), "%s/pixel_response.bin", share_dir);
+    (void)snprintf(stale, sizeof(stale), "%s/.pixel_response.99999.bin", share_dir);
+    (void)snprintf(decoy, sizeof(decoy), "%s/decoy.txt", root);
+
+    /* Seed a stale staging file to verify cleanup after extraction. */
+    assert(mkdir(root, 0755) != 0 && errno == EEXIST);
+    {
+        char share_parent[PATH_MAX];
+        (void)snprintf(share_parent, sizeof(share_parent), "%s/share", root);
+        assert(mkdir(share_parent, 0755) == 0);
+        assert(mkdir(share_dir, 0755) == 0);
+        int sfd = open(stale, O_WRONLY | O_CREAT | O_EXCL, 0600);
+        assert(sfd >= 0);
+        (void)close(sfd);
+    }
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.dest_path = dest;
+    cfg.require_storage_mount = false;
+
+    /* 1. Cold extraction produces valid C1RESP01 file and prunes stale temp file. */
+    assert(c1_epd_response_prepare(&cfg, out_path, sizeof(out_path), err, sizeof(err)));
+    assert(strcmp(out_path, dest) == 0);
+    assert(err[0] == '\0');
+    assert(lstat(dest, &st_before) == 0 && S_ISREG(st_before.st_mode));
+    assert((st_before.st_mode & 0777) == 0644);
+    assert((uint64_t)st_before.st_size == (uint64_t)C1_EPD_RESPONSE_FILE_BYTES);
+    assert(lstat(stale, &st_after) != 0 && errno == ENOENT);
+    assert(c1_epd_response_load(dest, &map, err, sizeof(err)) == 0);
+    assert(map.table != NULL);
+    c1_epd_response_unload(&map);
+
+    /* 2. Warm fast-path preserves inode without re-extracting. */
+    assert(c1_epd_response_prepare(&cfg, out_path, sizeof(out_path), err, sizeof(err)));
+    assert(lstat(dest, &st_after) == 0 && st_after.st_ino == st_before.st_ino);
+
+    /* 3. Self-healing when deleted. */
+    assert(unlink(dest) == 0);
+    assert(c1_epd_response_prepare(&cfg, out_path, sizeof(out_path), err, sizeof(err)));
+    assert(c1_epd_response_load(dest, &map, err, sizeof(err)) == 0);
+    c1_epd_response_unload(&map);
+
+    /* 4. Self-healing when payload byte is corrupted while header stays intact. */
+    {
+        int fd = open(dest, O_RDWR);
+        uint8_t byte = 0U;
+        assert(fd >= 0);
+        assert(pread(fd, &byte, 1U, (off_t)(C1_EPD_RESPONSE_HEADER_BYTES + 123U)) == 1);
+        byte ^= 0xffU;
+        assert(pwrite(fd, &byte, 1U, (off_t)(C1_EPD_RESPONSE_HEADER_BYTES + 123U)) == 1);
+        (void)close(fd);
+    }
+    assert(c1_epd_response_load(dest, &map, err, sizeof(err)) != 0);
+    assert(strstr(err, "sha256") != NULL);
+    cfg.force_verify_body = true;
+    assert(c1_epd_response_prepare(&cfg, out_path, sizeof(out_path), err, sizeof(err)));
+    cfg.force_verify_body = false;
+    assert(c1_epd_response_load(dest, &map, err, sizeof(err)) == 0);
+    c1_epd_response_unload(&map);
+
+    /* 5. Symlink at destination is atomically replaced without modifying target. */
+    {
+        int dfd = open(decoy, O_WRONLY | O_CREAT | O_EXCL, 0644);
+        char check[16] = "";
+        assert(dfd >= 0);
+        assert(write(dfd, "keep-me", 7U) == 7);
+        (void)close(dfd);
+        assert(unlink(dest) == 0);
+        assert(symlink(decoy, dest) == 0);
+        assert(c1_epd_response_prepare(&cfg, out_path, sizeof(out_path), err, sizeof(err)));
+        assert(lstat(dest, &st_after) == 0 && S_ISREG(st_after.st_mode));
+        dfd = open(decoy, O_RDONLY);
+        assert(dfd >= 0);
+        assert(read(dfd, check, sizeof(check)) == 7);
+        assert(memcmp(check, "keep-me", 7U) == 0);
+        (void)close(dfd);
+    }
+
+    /* 6. Reject mismatched gzip SHA-256 without overwriting active valid file. */
+    {
+        c1_epd_response_bundle_config bad_cfg = cfg;
+        assert(lstat(dest, &st_before) == 0);
+        bad_cfg.expected_gz_sha256 =
+            "0000000000000000000000000000000000000000000000000000000000000000";
+        bad_cfg.expected_bin_sha256 =
+            "1111111111111111111111111111111111111111111111111111111111111111";
+        assert(!c1_epd_response_prepare(&bad_cfg, out_path, sizeof(out_path), err, sizeof(err)));
+        assert(strstr(err, "SHA-256") != NULL);
+        assert(lstat(dest, &st_after) == 0 && st_after.st_ino == st_before.st_ino);
+    }
+
+    remove_tree_recursive(root);
+}
+
 int main(void)
 {
     test_static_gray32_modes();
     test_fast_bw_ui();
     test_dynamic_session();
     test_response_loader();
+    test_embedded_response_bundle();
     return 0;
 }
