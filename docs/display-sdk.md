@@ -486,3 +486,27 @@ close(to_child);
 close(from_child);
 waitpid(pid, NULL, 0);
 ```
+
+---
+
+## 10. 32 灰阶锁屏待机壁纸格式（`wallpaper.gray32` / `C1GW01`）
+
+从 **`C1ancher 2.10.2`** 起，当锁屏样式为「壁纸」（`C1_LOCK_WALLPAPER`）时，核心除支持传统 1-bit `/storage/mtp/Pic/wallpaper.raw`（`5624` 字节）外，还支持同目录下的伴生 32 灰阶待机壁纸文件 **`/storage/mtp/Pic/wallpaper.gray32`**。
+
+### 10.1 文件二进制布局（固定 `45,032` 字节）
+
+| 字节偏移 | 长度 | 类型 | 字段名 | 说明 |
+| :---: | :---: | :--- | :--- | :--- |
+| `0..5` | 6 | ASCII | `magic` | 固定 `"C1GW01"` |
+| `6..7` | 2 | `uint16 LE` | `version` | 固定 `1`（`0x01, 0x00`） |
+| `8..39` | 32 | `bytes` | `raw_sha256` | 同目录 `wallpaper.raw`（`5624` B）的原始 32 字节 SHA-256 摘要 |
+| `40..45031` | `44,992` | `uint8[]` | `ranks` | `296 × 152` 行主序 32 灰阶值（`0=纯白 .. 31=纯黑`，每字节必须 `<= 31`） |
+
+### 10.2 一致性绑定、写入规范与降级语义
+
+- **防错配绑定（`raw_sha256`）**：核心每次渲染锁屏壁纸时先读取 `wallpaper.raw` 并计算其 SHA-256；只有当 `wallpaper.gray32` 为普通文件（非符号链接、`st_nlink == 1`）、字节数精确等于 `45,032`、魔数/版本正确、全部像素 `<= 31` **且头内 `raw_sha256` 与当前 `wallpaper.raw` 完全一致**时才启用 32 灰阶锁屏。如果用户通过 MTP 手动覆盖了新的 `wallpaper.raw`，核心会自动忽略过时的 `wallpaper.gray32` 并回退 1-bit 显示，避免出现旧图错配。
+- **应用写入规范（参考 `App/pic/wallpaper.go`）**：
+  - 将普通位图（JPG/PNG/GIF）设为壁纸时，应先原子写入 `wallpaper.raw`（`0644`、`fsync`、`rename`），再计算其 SHA-256 并以同样原子流程写入 `wallpaper.gray32`，最后 `fsync` 父目录；
+  - 将纯 1-bit `.raw` 设为壁纸时，应更新 `wallpaper.raw` 并安全删除已存在的普通文件 `wallpaper.gray32`；
+  - 相册类应用扫描 `/storage/mtp/Pic` 时应隐藏并保护 `wallpaper.gray32`，防止误删或作为普通图片展示。
+- **硬件安全与零额外待机功耗**：核心仅在非 `PENDING_BOOT` 启动确认期且硬件探测通过时，通过子进程调用 `C1ancher epd static --clear native` 渲染 `wallpaper.gray32`；绘制完成后自动下高压并令屏幕进入硬件深睡，待机功耗与黑白壁纸完全一致。解锁返回桌面时核心自动清除帧缓存并强制首帧走内核慢速全刷，消除跨模式残影；任意校验或驱动失败均自动无缝回退到 `wallpaper.raw` 1-bit 锁屏。

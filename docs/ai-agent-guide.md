@@ -9,7 +9,7 @@
 - **平台**：Linux（实机内核 5.10.186），**ELF32、MIPS 小端（`mipsle`）、o32 ABI、MIPS32r2、双精度硬浮点、完全静态链接（无 `INTERP` / 无 `NEEDED`）**。
 - **屏幕**：`296 × 152` 电子纸（支持 1-bit 黑白、静态 32 灰阶、动态 30fps 32 灰阶）。
 - **输入**：实体矩阵键盘（`/dev/input/event0`）+ GPIO 按键（`/dev/input/event1`），无触摸屏。
-- **核心二进制**：`/usr/data/c1/bin/C1ancher`（当前核心版本 `2.10.1`，内置 32 灰阶/动态 EPD 底座与 `C1RESP01` 响应表、内置 Rime+OpenCC 中文拼音输入法）。
+- **核心二进制**：`/usr/data/c1/bin/C1ancher`（当前核心版本 `2.10.2`，内置 32 灰阶/动态 EPD 底座与 `C1RESP01` 响应表、支持 32 灰阶待机壁纸 `wallpaper.gray32`、内置 Rime+OpenCC 中文拼音输入法）。
 
 ### 构建与 ELF 校验（复制即用）
 
@@ -198,7 +198,7 @@ if (c1_ime_connect(&ime, NULL) == 0) {
 
 ### `/storage` 约定目录
 
-- 用户个人媒体：`/storage/mtp/Book`、`/storage/mtp/Music`、`/storage/mtp/Pic`、`/storage/mtp/Video`（不随应用包分发）。
+- 用户个人媒体：`/storage/mtp/Book`、`/storage/mtp/Music`、`/storage/mtp/Pic`（含锁屏壁纸 `wallpaper.raw` `5624B` 与 `2.10.2+` 伴生 32 灰阶待机图 `wallpaper.gray32` `45032B`，格式 `"C1GW01"+u16(1)+sha256(wallpaper.raw)+44992B`，详见 [`docs/display-sdk.md`](display-sdk.md) 第 10 节）、`/storage/mtp/Video`（不随应用包分发）。
 - 系统共享数据：`/storage/c1/share/c1epd/pixel_response.bin`（EPD 响应表）、`/storage/c1/ime`（输入法用户词库）。
 - 写入 `/storage` 前，Go 应用应调用 `c1device.RequireStoragePath(path)` 校验 `/storage` 独立挂载点，避免分区未挂载时误写进根分区 `/usr/data`。
 
