@@ -3,6 +3,7 @@
 #include "hal/linux/ui.h"
 
 #include "display/frame.h"
+#include "epd/epd.h"
 #include "core/power_policy.h"
 #include "core/power_key.h"
 #include "hal/linux/poweroff.h"
@@ -1755,6 +1756,8 @@ c1_status c1_linux_ui_run(c1_record_sink sink)
         goto done;
     }
     (void)c1_input_service_start(&input_service);
+    /* Provision shared EPD dynamic response table on boot (fast-path no-op once extracted). */
+    (void)c1_epd_response_prepare(NULL, NULL, 0U, NULL, 0U);
     c1_liveness_beat(monotonic_milliseconds());
     try_update_health(&health_retry, monotonic_milliseconds());
     (void)c1_linux_led_chaser_start(&led_chaser, C1_LED_SYSFS_ROOT, started_at);

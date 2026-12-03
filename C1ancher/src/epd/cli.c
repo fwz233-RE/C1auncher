@@ -3,6 +3,7 @@
 #include "epd/epd.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -127,16 +128,77 @@ static int cmd_probe(int argc, char **argv)
                  res.profile_name != NULL ? res.profile_name : "none",
                  res.reason);
     if (diag) {
-        (void)printf("C1EPD-DIAG mem=%d hash=0x%08x match=%d mux_ok=%d r10=0x%08x r20=0x%08x r30=0x%08x active=%u busy=%d uname=\"%s %s\"\n",
+        (void)printf("C1EPD-DIAG mem=%d hash=0x%08x match=%d mux_ok=%d r10=0x%08x r20=0x%08x r30=0x%08x active=%u busy=%d resp_embedded=%d uname=\"%s %s\"\n",
                      res.mem_readable ? 1 : 0,
                      res.observed_hash,
                      res.hash_matched ? 1 : 0,
                      res.mux_ok ? 1 : 0,
                      res.r10, res.r20, res.r30,
                      res.disp_active, res.busy,
+                     c1_epd_response_embedded() ? 1 : 0,
                      res.uname_release, res.uname_version);
     }
     return res.supported ? 0 : 1;
+}
+
+static int cmd_prepare(int argc, char **argv)
+{
+    const char *dest_path = NULL;
+    bool verify_body = false;
+    char prepared_path[PATH_MAX] = "";
+    char error[192] = "";
+    c1_epd_response_bundle_config cfg;
+    int i;
+
+    for (i = 2; i < argc; ++i) {
+        if (strcmp(argv[i], "--path") == 0 && i + 1 < argc) {
+            dest_path = argv[++i];
+        } else if (strcmp(argv[i], "--verify") == 0) {
+            verify_body = true;
+        } else {
+            (void)fprintf(stderr, "usage: C1ancher epd prepare [--path PATH] [--verify]\n");
+            return 2;
+        }
+    }
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.dest_path = dest_path ? dest_path : C1_EPD_DEFAULT_RESPONSE_PATH;
+    cfg.require_storage_mount = dest_path == NULL || strncmp(dest_path, "/storage/", 9U) == 0;
+    cfg.force_verify_body = verify_body;
+
+    if (!c1_epd_response_prepare(&cfg, prepared_path, sizeof(prepared_path), error, sizeof(error))) {
+        (void)fprintf(stderr, "c1epd: prepare failed: %s\n", error);
+        return 1;
+    }
+    (void)printf("path=%s\ndigest=%s\n", prepared_path, c1_epd_response_digest());
+    return 0;
+}
+
+static int load_default_response_table(c1_epd_response_map *resp_map, char *error, size_t error_size)
+{
+    char prepared_path[PATH_MAX] = "";
+    c1_epd_response_bundle_config cfg;
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.dest_path = C1_EPD_DEFAULT_RESPONSE_PATH;
+    cfg.require_storage_mount = true;
+
+    if (c1_epd_response_embedded()) {
+        if (!c1_epd_response_prepare(&cfg, prepared_path, sizeof(prepared_path), error, error_size)) {
+            return -1;
+        }
+        if (c1_epd_response_load(prepared_path, resp_map, error, error_size) == 0) {
+            return 0;
+        }
+        /* Self-heal if existing file body was corrupted on disk. */
+        cfg.force_verify_body = true;
+        if (!c1_epd_response_prepare(&cfg, prepared_path, sizeof(prepared_path), error, error_size)) {
+            return -1;
+        }
+        return c1_epd_response_load(prepared_path, resp_map, error, error_size);
+    }
+
+    return c1_epd_response_load(C1_EPD_DEFAULT_RESPONSE_PATH, resp_map, error, error_size);
 }
 
 static int cmd_static(int argc, char **argv)
@@ -224,8 +286,12 @@ static int cmd_session(int argc, char **argv)
 
     if (response_path != NULL) {
         if (c1_epd_response_load(response_path, &resp_map, error, sizeof(error)) != 0) {
-            (void)fprintf(stderr, "c1epd: %s\n", error);
-            goto done;
+            if (strcmp(response_path, C1_EPD_DEFAULT_RESPONSE_PATH) != 0 ||
+                !c1_epd_response_embedded() ||
+                load_default_response_table(&resp_map, error, sizeof(error)) != 0) {
+                (void)fprintf(stderr, "c1epd: %s\n", error);
+                goto done;
+            }
         }
     }
 
@@ -333,11 +399,18 @@ static int cmd_session(int argc, char **argv)
             }
             break;
         case C1_EPD_OP_DYN_BEGIN:
-            if (resp_map.table == NULL || payload_len != 0U) {
+            if (payload_len != 0U) {
                 reply_status = -EINVAL;
             } else {
-                reply_status = (c1_epd_dynamic_begin(engine, resp_map.table, (flags & 1U) != 0U) == 0)
-                                   ? 0 : -EIO;
+                if (resp_map.table == NULL && response_path == NULL) {
+                    (void)load_default_response_table(&resp_map, error, sizeof(error));
+                }
+                if (resp_map.table == NULL) {
+                    reply_status = -EINVAL;
+                } else {
+                    reply_status = (c1_epd_dynamic_begin(engine, resp_map.table, (flags & 1U) != 0U) == 0)
+                                       ? 0 : -EIO;
+                }
             }
             break;
         case C1_EPD_OP_DYN_FRAME:
@@ -382,12 +455,13 @@ done:
 int c1_epd_cli_main(int argc, char **argv)
 {
     if (argc < 2) {
-        (void)fprintf(stderr, "usage: C1ancher epd probe|static|session [options]\n");
+        (void)fprintf(stderr, "usage: C1ancher epd probe|prepare|static|session [options]\n");
         return 2;
     }
     if (strcmp(argv[1], "probe") == 0) return cmd_probe(argc, argv);
+    if (strcmp(argv[1], "prepare") == 0) return cmd_prepare(argc, argv);
     if (strcmp(argv[1], "static") == 0) return cmd_static(argc, argv);
     if (strcmp(argv[1], "session") == 0) return cmd_session(argc, argv);
-    (void)fprintf(stderr, "usage: C1ancher epd probe|static|session [options]\n");
+    (void)fprintf(stderr, "usage: C1ancher epd probe|prepare|static|session [options]\n");
     return 2;
 }

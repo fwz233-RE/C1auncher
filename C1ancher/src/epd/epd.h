@@ -17,6 +17,7 @@
 #define C1_EPD_RESPONSE_HEADER_BYTES 48U
 #define C1_EPD_RESPONSE_FILE_BYTES (C1_EPD_RESPONSE_HEADER_BYTES + C1_EPD_RESPONSE_DATA_BYTES)
 #define C1_EPD_RESPONSE_MAGIC "C1RESP01"
+#define C1_EPD_DEFAULT_RESPONSE_PATH "/storage/c1/share/c1epd/pixel_response.bin"
 
 typedef enum {
     C1_EPD_CLEAR_NATIVE = 0,
@@ -127,7 +128,29 @@ int c1_epd_response_load(const char *path,
                          size_t error_size);
 void c1_epd_response_unload(c1_epd_response_map *map);
 
-/* CLI subcommand entry point: `C1ancher epd <probe|static|session> ...` */
+/* Built-in compressed EPD response table provisioning (.rodata -> /storage). */
+typedef struct {
+    /* Destination path for pixel_response.bin; NULL uses C1_EPD_DEFAULT_RESPONSE_PATH. */
+    const char *dest_path;
+    /* Optional gzip blob override (used by host tests); NULL uses compiled-in blob. */
+    const unsigned char *gz_data;
+    size_t gz_size;
+    const char *expected_gz_sha256;
+    const char *expected_bin_sha256;
+    bool require_storage_mount;
+    bool force_verify_body;
+} c1_epd_response_bundle_config;
+
+bool c1_epd_response_embedded(void);
+const char *c1_epd_response_digest(void);
+size_t c1_epd_response_gz_size(void);
+bool c1_epd_response_prepare(const c1_epd_response_bundle_config *config,
+                             char *out_path,
+                             size_t out_path_size,
+                             char *error,
+                             size_t error_size);
+
+/* CLI subcommand entry point: `C1ancher epd <probe|prepare|static|session> ...` */
 int c1_epd_cli_main(int argc, char **argv);
 
 #endif
