@@ -9,8 +9,9 @@
 
 extern uint8_t g_fb[CCG_FRAME_BYTES];
 
-int disp_init(void);            /* 打开 /dev/epaper_lcd + refresh 节点, 失败返回 -1 */
+int disp_init(void);            /* 优先接入 C1ancher epd session (FAST_BW), 不支持时回退 /dev/epaper_lcd */
 void disp_cleanup(void);
+bool disp_using_epd_session(void);
 
 /* 快刷: memcmp 相同则跳过; 返回是否实际写屏 */
 bool disp_fast(void);

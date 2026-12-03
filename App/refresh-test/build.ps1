@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Version = '0.1.1',
+    [string]$Version = '0.1.2',
     [string]$OutputPath
 )
 Set-StrictMode -Version Latest
@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 if ($Version -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw 'Version must be numeric major.minor.patch.' }
 $appRoot = [IO.Path]::GetFullPath($PSScriptRoot)
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
-    $OutputPath = Join-Path $appRoot '..\..\build\refresh-test-publish-0.1.1-20260909\payload\refresh-test'
+    $OutputPath = Join-Path $appRoot '..\..\build\catalog-payload\refresh-test\refresh-test'
 }
 $OutputPath = [IO.Path]::GetFullPath($OutputPath)
 $payloadRoot = Split-Path -Parent $OutputPath

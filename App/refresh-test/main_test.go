@@ -132,23 +132,104 @@ func TestPatterns(t *testing.T) {
 }
 
 type fakeDisplay struct {
-	keys   chan uint16
-	frames []frame
-	full   []bool
-	hook   func(int) error
-	closed bool
+	keys          chan uint16
+	frames        []frame
+	full          []bool
+	fastBWFrames  []frame
+	fastBWForces  []bool
+	grayFrames    []gray32Frame
+	grayClears    []grayClearMode
+	dynFrames     []gray32Frame
+	dynDelays     []uint32
+	ops           []string
+	epdOK         bool
+	dynActive     bool
+	dynBegins     int
+	dynEnds       int
+	releases      int
+	beginDynErr   error
+	hook          func(int) error
+	onDraw        func(op string, totalDraws int) error
+	closed        bool
+	closedWithDyn bool
+}
+
+func (d *fakeDisplay) totalDraws() int {
+	return len(d.frames) + len(d.fastBWFrames) + len(d.grayFrames) + len(d.dynFrames)
 }
 
 func (d *fakeDisplay) draw(f frame, full bool) error {
+	d.ops = append(d.ops, "kernel")
 	d.frames = append(d.frames, f)
 	d.full = append(d.full, full)
 	if d.hook != nil {
 		return d.hook(len(d.frames))
 	}
+	if d.onDraw != nil {
+		return d.onDraw("kernel", d.totalDraws())
+	}
 	return nil
 }
+func (d *fakeDisplay) drawFastBW(f frame, forceInitialWhite bool) error {
+	d.ops = append(d.ops, "fast_bw")
+	d.fastBWFrames = append(d.fastBWFrames, f)
+	d.fastBWForces = append(d.fastBWForces, forceInitialWhite)
+	if d.onDraw != nil {
+		return d.onDraw("fast_bw", d.totalDraws())
+	}
+	return nil
+}
+func (d *fakeDisplay) drawStaticGray32(g gray32Frame, clr grayClearMode) error {
+	d.ops = append(d.ops, "gray32:"+clr.csvName())
+	d.grayFrames = append(d.grayFrames, g)
+	d.grayClears = append(d.grayClears, clr)
+	if d.onDraw != nil {
+		return d.onDraw("gray32", d.totalDraws())
+	}
+	return nil
+}
+func (d *fakeDisplay) beginDynamic(nativeClear bool) error {
+	d.ops = append(d.ops, "dyn_begin")
+	d.dynBegins++
+	if d.beginDynErr != nil {
+		return d.beginDynErr
+	}
+	d.dynActive = true
+	return nil
+}
+func (d *fakeDisplay) drawDynamicFrame(g gray32Frame, targetDelayUs uint32) error {
+	d.ops = append(d.ops, "dyn_frame")
+	if !d.dynActive {
+		return errors.New("drawDynamicFrame called without BeginDynamic")
+	}
+	d.dynFrames = append(d.dynFrames, g)
+	d.dynDelays = append(d.dynDelays, targetDelayUs)
+	if d.onDraw != nil {
+		return d.onDraw("dyn_frame", d.totalDraws())
+	}
+	return nil
+}
+func (d *fakeDisplay) endDynamic() error {
+	d.ops = append(d.ops, "dyn_end")
+	d.dynActive = false
+	d.dynEnds++
+	return nil
+}
+func (d *fakeDisplay) releaseEPD() error {
+	d.ops = append(d.ops, "release_epd")
+	d.releases++
+	return nil
+}
+func (d *fakeDisplay) supportsEPD() bool     { return d.epdOK }
 func (d *fakeDisplay) events() <-chan uint16 { return d.keys }
-func (d *fakeDisplay) close() error          { d.closed = true; return nil }
+func (d *fakeDisplay) close() error {
+	if d.dynActive {
+		d.closedWithDyn = true
+	}
+	d.ops = append(d.ops, "close")
+	d.closed = true
+	return nil
+}
 func mockDisplay(t *testing.T, d *fakeDisplay) {
 	t.Helper()
 	old := createDisplay

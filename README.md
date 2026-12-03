@@ -31,13 +31,14 @@
 - [`App/pic/`](App/pic/README.md)：图片浏览器（支持 32 灰阶与旧核心黑白回退）。
 - [`App/c1video/`](App/c1video/)：动态 32 灰阶 `.c1v` 视频播放器（基于 `C1ancher epd session`）。
 - [`App/usb-audio/`](App/usb-audio/README.md)：USB 声卡/麦克风桥接（UAC1 48 kHz）。
-- [`App/pelican/`](App/pelican/README.md)：骑自行车的鹈鹕动画。
+- [`App/pelican/`](App/pelican/README.md)：骑自行车的鹈鹕动画（36 帧 32 灰阶 30fps 动态播放、暂停高清定格，兼容旧核心黑白回退）。
 - [`App/badapple/`](App/badapple/README.md)：内置动画、安装即用的 Bad Apple 单色帧播放器及电脑端素材预处理工具（当前无声）。
-- [`App/refresh-test/`](App/refresh-test/README.md)：屏幕刷新测试，全键盘调速、可拍摄帧编号及提交时序日志。
+- [`App/refresh-test/`](App/refresh-test/README.md)：屏幕刷新测试，支持 `KERNEL`/`FAST_BW`/`GRAY32`/`DYN32` 四模式切换、全键盘调速、可拍摄帧编号及提交时序日志。
 - [`App/cardenza-synth/`](App/cardenza-synth/README.md)：CardenzaSynth 四轨 Groovebox 合成器与四步交互式八音盒引导（296×152 墨水屏适配、中文拼音工程命名、内置采样包与一键 WAV 导出）。
-- [`Pinao/`](Pinao/README.md)：钢琴应用；保留原目录拼写。
+- [`Pinao/`](Pinao/README.md)：原版钢琴应用；保留原目录拼写与既有配置数据。
+- [`NewPiano/`](NewPiano/README.md)：独立钢琴工作台（与原版 `Pinao` 数据/配置完全隔离，接入 `C1ancher epd session` `FAST_BW` 差分快刷并兼容旧核心回退）。
 - [`term-ime/`](term-ime/README.md)：Linux 终端中文输入法独立源码（Rime + OpenCC）；[`integration/`](term-ime/integration/README.md) 提供独立服务和纯 C17 客户端。中文输入法已自 `C1ancher 2.10.0` 起内置随核心 OTA 分发并向第三方应用开放，接入说明见 [中文输入法接入指南](docs/ime-sdk.md)；独立构建、预编译词典及验证边界见该目录文档。
-- [`ChiChuGames/`](ChiChuGames/README.md)：游戏应用。
+- [`ChiChuGames/`](ChiChuGames/README.md)：87 款经典游戏合集（平台显示层已接入 `C1ancher epd session` `FAST_BW` 差分快刷，旧核心自动回退）。
 - [`examples/hello/`](examples/hello/README.md)：不依赖其他项目的终端应用示例。
 - [`simulator/`](simulator/README.md)：QEMU MIPS 应用兼容环境，在电脑上显示原版电子纸画面、输入按键、播放音频，并调试本地编译的核心和应用。
 

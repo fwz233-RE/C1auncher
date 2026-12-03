@@ -36,7 +36,7 @@ func openSessionLog(directory string) *sessionLog {
 		}
 		l.file, l.path = f, f.Name()
 		l.csv = csv.NewWriter(f)
-		l.write([]string{"kind", "id", "segment", "pattern", "wait_ms", "start_us", "end_us", "scene_us", "full", "status", "detail"})
+		l.write([]string{"kind", "id", "segment", "backend", "pattern", "wait_ms", "start_us", "end_us", "scene_us", "full", "status", "detail"})
 		l.event("session", state{}, "version="+version+"; utc="+l.started.UTC().Format(time.RFC3339Nano)+"; times=monotonic_us; accepted=draw_returned_without_error_not_visible_frame; log="+filepath.ToSlash(l.path))
 		l.flush()
 		fmt.Fprintln(os.Stderr, "refresh-test: CSV:", l.path)
@@ -81,7 +81,20 @@ func (l *sessionLog) flush() {
 	l.lastFlush = time.Now()
 }
 func (l *sessionLog) attempt(kind string, s state, id uint32, start, end, elapsed time.Duration, full bool, status, detail string) {
-	l.write([]string{kind, strconv.FormatUint(uint64(id), 10), strconv.FormatUint(uint64(s.segment), 10), modes[s.mode], strconv.FormatInt(s.interval.Milliseconds(), 10), strconv.FormatInt(start.Microseconds(), 10), strconv.FormatInt(end.Microseconds(), 10), strconv.FormatInt(elapsed.Microseconds(), 10), strconv.FormatBool(full), status, detail})
+	l.write([]string{
+		kind,
+		strconv.FormatUint(uint64(id), 10),
+		strconv.FormatUint(uint64(s.segment), 10),
+		s.backend.String(),
+		modes[s.mode],
+		strconv.FormatInt(s.interval.Milliseconds(), 10),
+		strconv.FormatInt(start.Microseconds(), 10),
+		strconv.FormatInt(end.Microseconds(), 10),
+		strconv.FormatInt(elapsed.Microseconds(), 10),
+		strconv.FormatBool(full),
+		status,
+		detail,
+	})
 	if time.Since(l.lastFlush) >= time.Second {
 		l.flush()
 	}

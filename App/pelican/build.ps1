@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Version = '0.1.0',
+    [string]$Version = '0.1.2',
     [string]$OutputPath
 )
 
@@ -9,29 +9,42 @@ $ErrorActionPreference = 'Stop'
 if ($Version -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
     throw 'Version must be a three-component numeric version.'
 }
+$appRoot = [IO.Path]::GetFullPath($PSScriptRoot)
+$projectRoot = [IO.Path]::GetFullPath((Join-Path $appRoot '..\..'))
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
-    $OutputPath = Join-Path $PSScriptRoot '..\..\build\catalog-payload\pelican\pelican'
+    $OutputPath = Join-Path $projectRoot 'build\catalog-payload\pelican\pelican'
 }
 $OutputPath = [IO.Path]::GetFullPath($OutputPath)
 [IO.Directory]::CreateDirectory((Split-Path -Parent $OutputPath)) | Out-Null
+
+$goCmd = Get-Command 'go' -ErrorAction SilentlyContinue
+$goExe = if ($null -ne $goCmd) { $goCmd.Source } else { Join-Path $projectRoot '.toolcache\go1.26.4\go\bin\go.exe' }
+if (-not (Test-Path -LiteralPath $goExe -PathType Leaf)) {
+    throw "Go executable not found: $goExe"
+}
+
 $oldGOOS = $env:GOOS
 $oldGOARCH = $env:GOARCH
 $oldGOMIPS = $env:GOMIPS
 $oldCGO = $env:CGO_ENABLED
-Push-Location $PSScriptRoot
+Push-Location $appRoot
 try {
     $env:GOOS = 'windows'
     $env:GOARCH = 'amd64'
     $env:CGO_ENABLED = '0'
     Remove-Item Env:GOMIPS -ErrorAction SilentlyContinue
-    go test ./...
+    & $goExe test -tags headless ./...
     if ($LASTEXITCODE -ne 0) { throw 'Host tests failed.' }
-    go vet ./...
-    if ($LASTEXITCODE -ne 0) { throw 'Go vet failed.' }
+    & $goExe vet -tags headless ./...
+    if ($LASTEXITCODE -ne 0) { throw 'Host vet failed.' }
+
     $env:GOOS = 'linux'
     $env:GOARCH = 'mipsle'
     $env:GOMIPS = 'hardfloat'
-    go build -trimpath -ldflags "-s -w -X main.version=$Version" -o $OutputPath .
+    $env:CGO_ENABLED = '0'
+    & $goExe vet ./...
+    if ($LASTEXITCODE -ne 0) { throw 'Device vet failed.' }
+    & $goExe build -trimpath -ldflags "-s -w -X main.version=$Version" -o $OutputPath .
     if ($LASTEXITCODE -ne 0) { throw 'Device build failed.' }
 } finally {
     $env:GOOS = $oldGOOS

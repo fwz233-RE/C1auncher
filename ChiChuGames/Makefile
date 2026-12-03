@@ -3,7 +3,7 @@
 # verify: ABI 核验; pack: 本地 c1pkg 发布包
 
 CROSS_COMPILE ?= mipsel-linux-gnu-
-VERSION := 0.1.3
+VERSION := 0.1.4
 BUILD := build
 
 CC := $(CROSS_COMPILE)gcc
@@ -158,9 +158,14 @@ $(BUILD)/host-input-lifecycle: tests/test_input_lifecycle.c src/platform/input.c
 	@mkdir -p $(BUILD)
 	$(HOST_CC) $(HOST_CFLAGS) $(INCLUDES) tests/test_input_lifecycle.c -o $@
 
-host-test: $(HOST_TEST) $(BATCH1_TESTS) $(BUILD)/host-input-lifecycle
+$(BUILD)/host-display-session: tests/test_display_session.c src/platform/display.c src/platform/display.h
+	@mkdir -p $(BUILD)
+	$(HOST_CC) $(HOST_CFLAGS) -DCCG_DISP_ENABLE_BACKEND $(INCLUDES) tests/test_display_session.c -o $@
+
+host-test: $(HOST_TEST) $(BATCH1_TESTS) $(BUILD)/host-input-lifecycle $(BUILD)/host-display-session
 	./$(HOST_TEST)
 	./$(BUILD)/host-input-lifecycle
+	./$(BUILD)/host-display-session
 	@set -e; for t in $(BATCH1_TESTS); do \
 		if [ "$$t" = "tests/batch1/test_menu_cats.c" ]; then \
 			$(HOST_CC) $(HOST_CFLAGS) $(INCLUDES) $$t \
