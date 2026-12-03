@@ -34,7 +34,20 @@ static void expect(bool okay, const char *message)
 }
 
 /* Media loading is outside this hardware-free rendering/lease test. */
+uint8_t c1_wallpaper_gray32_frame[C1_DISPLAY_WIDTH * C1_DISPLAY_HEIGHT];
+static bool test_gray32_available;
+static uint8_t test_gray32_digest[C1_WALLPAPER_GRAY32_DIGEST_BYTES];
+static unsigned int display_cache_invalidations;
+static unsigned int liveness_beats;
+
 void c1_wallpaper_load(void) {}
+bool c1_wallpaper_has_gray32(void) { return test_gray32_available; }
+const uint8_t *c1_wallpaper_gray32_digest(void)
+{
+    return test_gray32_available ? test_gray32_digest : NULL;
+}
+void c1_linux_display_invalidate_cache(void) { ++display_cache_invalidations; }
+void c1_liveness_beat(int64_t now) { (void)now; ++liveness_beats; }
 
 void c1_ui_render(uint8_t *frame, const c1_ui_state *state,
                   const c1_ui_status *status, c1_terminal_screen *screen)
@@ -808,9 +821,111 @@ static void test_shift_identity(void)
     }
 }
 
+static int epd_static_fixture_child(int argc, char **argv)
+{
+    uint8_t buffer[4096];
+    size_t total = 0U;
+    const char *fail = getenv("C1_TEST_EPD_FAIL");
+    if (argc != 5 || strcmp(argv[1], "epd") != 0 || strcmp(argv[2], "static") != 0 ||
+        strcmp(argv[3], "--clear") != 0 || strcmp(argv[4], "native") != 0) {
+        return 2;
+    }
+    if (fail != NULL && strcmp(fail, "1") == 0) {
+        return 1;
+    }
+    for (;;) {
+        ssize_t count = read(STDIN_FILENO, buffer, sizeof(buffer));
+        if (count < 0 && errno == EINTR) continue;
+        if (count < 0) return 3;
+        if (count == 0) break;
+        total += (size_t)count;
+    }
+    return total == sizeof(c1_wallpaper_gray32_frame) ? 0 : 4;
+}
+
+static void test_lock_wallpaper_gray32(void)
+{
+    c1_ui_state state = c1_ui_initial_state();
+    c1_ui_status ui_status = {0};
+    c1_record_sink sink = {0};
+    unsigned int frames_before;
+    unsigned int inv_before;
+
+    memset(c1_wallpaper_gray32_frame, 17, sizeof(c1_wallpaper_gray32_frame));
+    memset(test_gray32_digest, 0x11, sizeof(test_gray32_digest));
+    test_gray32_available = true;
+    lock_gray32_rendered = false;
+    (void)unsetenv("C1_TEST_EPD_FAIL");
+
+    /* 1. PENDING_BOOT strictly skips gray32 and falls back to 1-bit without touching /dev/mem. */
+    test_update_phase = C1_UPDATE_PENDING_BOOT;
+    state.page = C1_UI_PAGE_LOCK;
+    state.preferences.lock_style = C1_LOCK_WALLPAPER;
+    frames_before = frame_writes;
+    inv_before = display_cache_invalidations;
+    expect(render_state(state, &ui_status, NULL, true, sink) == C1_STATUS_OK &&
+               frame_writes == frames_before + 1U && display_cache_invalidations == inv_before,
+           "pending-boot skips gray32 lock wallpaper and falls back to 1-bit");
+
+    /* 2. Non-wallpaper lock style never uses gray32. */
+    test_update_phase = C1_UPDATE_IDLE;
+    state.preferences.lock_style = C1_LOCK_CALENDAR;
+    frames_before = frame_writes;
+    expect(render_state(state, &ui_status, NULL, true, sink) == C1_STATUS_OK &&
+               frame_writes == frames_before + 1U && display_cache_invalidations == inv_before,
+           "calendar lock style keeps 1-bit rendering");
+
+    /* 3. Confirmed/idle boot renders gray32 via epd static child, invalidates display cache. */
+    state.preferences.lock_style = C1_LOCK_WALLPAPER;
+    frames_before = frame_writes;
+    inv_before = display_cache_invalidations;
+    expect(render_state(state, &ui_status, NULL, true, sink) == C1_STATUS_OK &&
+               frame_writes == frames_before && display_cache_invalidations == inv_before + 1U,
+           "gray32 lock wallpaper renders via epd static and invalidates display cache");
+
+    /* 4. Same lock page + same digest + non-forced redraw skips duplicate gray32 refresh. */
+    inv_before = display_cache_invalidations;
+    expect(render_state(state, &ui_status, NULL, false, sink) == C1_STATUS_OK &&
+               frame_writes == frames_before && display_cache_invalidations == inv_before,
+           "same lock wallpaper digest skips redundant gray32 refresh");
+
+    /* 5. Digest change re-renders even on non-forced redraw. */
+    memset(test_gray32_digest, 0x22, sizeof(test_gray32_digest));
+    expect(render_state(state, &ui_status, NULL, false, sink) == C1_STATUS_OK &&
+               frame_writes == frames_before && display_cache_invalidations == inv_before + 1U,
+           "updated wallpaper digest triggers new gray32 refresh");
+
+    /* 6. Leaving lock page resets dedup flag so locking again renders gray32. */
+    state.page = C1_UI_PAGE_DESKTOP;
+    expect(render_state(state, &ui_status, NULL, false, sink) == C1_STATUS_OK,
+           "leaving lock page draws desktop");
+    state.page = C1_UI_PAGE_LOCK;
+    frames_before = frame_writes;
+    inv_before = display_cache_invalidations;
+    expect(render_state(state, &ui_status, NULL, false, sink) == C1_STATUS_OK &&
+               frame_writes == frames_before && display_cache_invalidations == inv_before + 1U,
+           "re-entering lock page renders gray32 again");
+
+    /* 7. Non-zero epd static exit cleanly falls back to 1-bit without blocking lock. */
+    state.page = C1_UI_PAGE_DESKTOP;
+    (void)render_state(state, &ui_status, NULL, false, sink);
+    state.page = C1_UI_PAGE_LOCK;
+    (void)setenv("C1_TEST_EPD_FAIL", "1", 1);
+    frames_before = frame_writes;
+    inv_before = display_cache_invalidations;
+    expect(render_state(state, &ui_status, NULL, true, sink) == C1_STATUS_OK &&
+               frame_writes == frames_before + 1U && display_cache_invalidations == inv_before,
+           "epd static failure cleanly falls back to 1-bit lock wallpaper");
+
+    (void)unsetenv("C1_TEST_EPD_FAIL");
+    test_gray32_available = false;
+    lock_gray32_rendered = false;
+    test_update_phase = C1_UPDATE_PENDING_BOOT;
+}
+
 int main(int argc, char **argv)
 {
-    (void)argv;
+    if (argc > 1 && strcmp(argv[1], "epd") == 0) return epd_static_fixture_child(argc, argv);
     if (argc > 1) return shift_fixture_child();
     char root[] = "/tmp/c1-ui-lifecycle-XXXXXX";
     if (mkdtemp(root) == NULL) return 1;
@@ -824,6 +939,7 @@ int main(int argc, char **argv)
     test_shutdown_guard();
     test_shutdown_lock_state();
     test_power_modes_runtime();
+    test_lock_wallpaper_gray32();
     test_health_retry();
     test_desktop_update_entry();
     test_daily_quote_runtime();

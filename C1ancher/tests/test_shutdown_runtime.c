@@ -38,9 +38,17 @@ int c1_shutdown_cancel(void)
 }
 int c1_shutdown_keepalive(void) { ++shutdown_renewals; return 0; }
 
+uint8_t c1_wallpaper_gray32_frame[C1_DISPLAY_WIDTH * C1_DISPLAY_HEIGHT];
 bool c1_app_run_active(void) { return false; }
 bool c1_app_lease_terminal_mode(void) { return false; }
 void c1_wallpaper_load(void) { ++wallpaper_loads; }
+bool c1_wallpaper_has_gray32(void) { return false; }
+const uint8_t *c1_wallpaper_gray32_digest(void) { return NULL; }
+void c1_linux_display_invalidate_cache(void) {}
+int c1_update_health_should_probe(const struct c1_update_state *state)
+{
+    return state != NULL && state->phase == C1_UPDATE_PENDING_BOOT;
+}
 bool c1_linux_system_status_read(c1_ui_status *status)
 {
     ++status_reads;

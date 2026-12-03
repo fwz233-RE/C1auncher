@@ -479,6 +479,190 @@ static bool read_ui_status(c1_ui_status *status)
     return true;
 }
 
+static bool lock_gray32_rendered;
+static uint8_t lock_gray32_last_digest[C1_WALLPAPER_GRAY32_DIGEST_BYTES];
+
+static bool render_lock_wallpaper_gray32(bool force_redraw)
+{
+    const uint8_t *digest = c1_wallpaper_gray32_digest();
+    struct c1_update_state update_state;
+    char error[C1_UPDATE_ERROR_MAX] = "";
+    char executable[PATH_MAX];
+    ssize_t executable_length;
+    int input_pipe[2];
+    pid_t child;
+    struct sigaction ignore_pipe, previous_pipe;
+    bool pipe_masked = false;
+    size_t written_total = 0U;
+    int64_t start_ms;
+    int64_t deadline_ms;
+    int status = 0;
+    bool reaped = false;
+
+    if (digest == NULL) {
+        lock_gray32_rendered = false;
+        return false;
+    }
+    if (lock_gray32_rendered && !force_redraw &&
+        memcmp(lock_gray32_last_digest, digest, sizeof(lock_gray32_last_digest)) == 0) {
+        return true;
+    }
+    /* Never touch /dev/mem during pending-boot OTA health confirmation. */
+    if (c1_update_state_load(C1_UPDATE_DEFAULT_STATE_ROOT, &update_state,
+                             error, sizeof(error)) != 0 ||
+        c1_update_health_should_probe(&update_state)) {
+        lock_gray32_rendered = false;
+        return false;
+    }
+
+    executable_length = readlink("/proc/self/exe", executable, sizeof(executable) - 1U);
+    if (executable_length > 0 && (size_t)executable_length < sizeof(executable)) {
+        executable[(size_t)executable_length] = '\0';
+    } else {
+        snprintf(executable, sizeof(executable), "/usr/data/c1/bin/C1ancher");
+    }
+
+    if (pipe(input_pipe) != 0) {
+        fprintf(stderr, "C1ancher: gray32 lock wallpaper pipe failed: %s\n", strerror(errno));
+        lock_gray32_rendered = false;
+        return false;
+    }
+    (void)fcntl(input_pipe[0], F_SETFD, FD_CLOEXEC);
+    (void)fcntl(input_pipe[1], F_SETFD, FD_CLOEXEC);
+
+    start_ms = monotonic_milliseconds();
+    if (start_ms >= 0) c1_liveness_beat(start_ms);
+
+    child = fork();
+    if (child < 0) {
+        fprintf(stderr, "C1ancher: gray32 lock wallpaper fork failed: %s\n", strerror(errno));
+        close(input_pipe[0]);
+        close(input_pipe[1]);
+        lock_gray32_rendered = false;
+        return false;
+    }
+    if (child == 0) {
+        int null_fd;
+        close(input_pipe[1]);
+        if (dup2(input_pipe[0], STDIN_FILENO) < 0) _exit(126);
+        if (input_pipe[0] > STDERR_FILENO) close(input_pipe[0]);
+        null_fd = open("/dev/null", O_WRONLY);
+        if (null_fd >= 0) {
+            (void)dup2(null_fd, STDOUT_FILENO);
+            if (null_fd > STDERR_FILENO) close(null_fd);
+        }
+        execl(executable, executable, "epd", "static", "--clear", "native", (char *)NULL);
+        _exit(127);
+    }
+
+    close(input_pipe[0]);
+    {
+        int flags = fcntl(input_pipe[1], F_GETFL, 0);
+        if (flags >= 0) (void)fcntl(input_pipe[1], F_SETFL, flags | O_NONBLOCK);
+    }
+    memset(&ignore_pipe, 0, sizeof(ignore_pipe));
+    ignore_pipe.sa_handler = SIG_IGN;
+    sigemptyset(&ignore_pipe.sa_mask);
+    if (sigaction(SIGPIPE, &ignore_pipe, &previous_pipe) == 0) {
+        pipe_masked = true;
+    }
+
+    start_ms = monotonic_milliseconds();
+    deadline_ms = start_ms >= 0 ? start_ms + 10000 : 10000;
+    while (written_total < sizeof(c1_wallpaper_gray32_frame)) {
+        int64_t now = monotonic_milliseconds();
+        struct pollfd pfd;
+        int ready;
+        if (now >= 0) c1_liveness_beat(now);
+        if (now < 0 || now >= deadline_ms) break;
+        pfd.fd = input_pipe[1];
+        pfd.events = POLLOUT;
+        pfd.revents = 0;
+        ready = poll(&pfd, 1U, 100);
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready < 0) break;
+        if (ready == 0) continue;
+        if ((pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) break;
+        {
+            ssize_t amount = write(input_pipe[1],
+                                   c1_wallpaper_gray32_frame + written_total,
+                                   sizeof(c1_wallpaper_gray32_frame) - written_total);
+            if (amount > 0) {
+                written_total += (size_t)amount;
+            } else if (amount < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) {
+                continue;
+            } else {
+                break;
+            }
+        }
+    }
+    close(input_pipe[1]);
+    if (pipe_masked) {
+        (void)sigaction(SIGPIPE, &previous_pipe, NULL);
+    }
+
+    for (;;) {
+        int64_t now;
+        pid_t done = waitpid(child, &status, WNOHANG);
+        if (done == child) {
+            reaped = true;
+            break;
+        }
+        if (done < 0 && errno == EINTR) continue;
+        if (done < 0) break;
+        now = monotonic_milliseconds();
+        if (now >= 0) c1_liveness_beat(now);
+        if (now < 0 || now >= deadline_ms) break;
+        (void)poll(NULL, 0U, 20);
+    }
+
+    if (!reaped) {
+        int64_t grace_end = monotonic_milliseconds() + 500;
+        (void)kill(child, SIGTERM);
+        for (;;) {
+            pid_t done = waitpid(child, &status, WNOHANG);
+            if (done == child) {
+                reaped = true;
+                break;
+            }
+            if (done < 0 && errno != EINTR) break;
+            {
+                int64_t now = monotonic_milliseconds();
+                if (now >= 0) c1_liveness_beat(now);
+                if (now < 0 || now >= grace_end) break;
+            }
+            (void)poll(NULL, 0U, 20);
+        }
+        if (!reaped) {
+            (void)kill(child, SIGKILL);
+            while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+        }
+        fprintf(stderr, "C1ancher: gray32 lock wallpaper timed out; falling back to 1-bit\n");
+        lock_gray32_rendered = false;
+        return false;
+    }
+
+    {
+        int64_t finished_ms = monotonic_milliseconds();
+        if (finished_ms >= 0) c1_liveness_beat(finished_ms);
+    }
+    if (written_total == sizeof(c1_wallpaper_gray32_frame) &&
+        WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+        c1_linux_display_invalidate_cache();
+        memcpy(lock_gray32_last_digest, digest, sizeof(lock_gray32_last_digest));
+        lock_gray32_rendered = true;
+        return true;
+    }
+    fprintf(stderr,
+            "C1ancher: gray32 lock wallpaper failed (written=%zu/%zu exit=%d sig=%d); "
+            "falling back to 1-bit\n",
+            written_total, sizeof(c1_wallpaper_gray32_frame),
+            WIFEXITED(status) ? WEXITSTATUS(status) : -1,
+            WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+    lock_gray32_rendered = false;
+    return false;
+}
+
 static c1_status render_state(c1_ui_state state,
                               const c1_ui_status *system_status,
                               c1_terminal_screen *terminal,
@@ -488,10 +672,23 @@ static c1_status render_state(c1_ui_state state,
     uint8_t frame[C1_DISPLAY_FRAME_BYTES];
 
     input_focus_update(&state);
+    if (state.page != C1_UI_PAGE_LOCK) {
+        lock_gray32_rendered = false;
+    }
     if (state.page == C1_UI_PAGE_LOCK && state.frozen_lock) return C1_STATUS_OK;
     if (c1_app_run_active() && !c1_app_lease_terminal_mode()) return C1_STATUS_OK;
     /* Reload only when drawing the lock screen, never by polling during sleep. */
-    if (state.page == C1_UI_PAGE_LOCK) c1_wallpaper_load();
+    if (state.page == C1_UI_PAGE_LOCK) {
+        c1_wallpaper_load();
+        if (state.preferences.lock_style == C1_LOCK_WALLPAPER &&
+            c1_wallpaper_has_gray32()) {
+            if (render_lock_wallpaper_gray32(full_refresh)) {
+                return C1_STATUS_OK;
+            }
+        } else {
+            lock_gray32_rendered = false;
+        }
+    }
     c1_ui_render(frame, &state, system_status, terminal);
     c1_ui_render_input(frame, &state, &input_view, desktop_input.enabled, desktop_input.failed);
     if (full_refresh) {

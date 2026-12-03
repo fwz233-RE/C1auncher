@@ -24,5 +24,6 @@ c1_status c1_linux_display_write_frame_fast(void *context,
                                             c1_record_sink sink);
 void c1_linux_display_get_stats(c1_linux_display_stats *stats);
 void c1_linux_display_reset_cache(void);
+void c1_linux_display_invalidate_cache(void);
 
 #endif

@@ -23,8 +23,16 @@ var supportedPictureExtensions = map[string]struct{}{
 }
 
 func isSupportedPicture(path string) bool {
+	if strings.EqualFold(filepath.Base(path), wallpaperGray32FileName) {
+		return false
+	}
 	_, ok := supportedPictureExtensions[strings.ToLower(filepath.Ext(path))]
 	return ok
+}
+
+func isProtectedWallpaperName(name string) bool {
+	base := filepath.Base(name)
+	return strings.EqualFold(base, wallpaperFileName) || strings.EqualFold(base, wallpaperGray32FileName)
 }
 
 func scanPictures(root string) ([]Picture, error) { return scanPictureRoots([]string{root}) }
@@ -133,4 +141,10 @@ func sortPictures(pictures []Picture) []Picture {
 }
 
 func pictureName(name string) string { return strings.TrimSuffix(name, filepath.Ext(name)) }
-func deletePicture(p Picture) error  { return os.Remove(p.Path) }
+
+func deletePicture(p Picture) error {
+	if isProtectedWallpaperName(p.Name) || isProtectedWallpaperName(p.Path) {
+		return errors.New("当前壁纸不能删除")
+	}
+	return os.Remove(p.Path)
+}

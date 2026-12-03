@@ -22,6 +22,7 @@
 
 static uint8_t cached_frame[C1_DISPLAY_FRAME_BYTES];
 static bool cached_frame_valid;
+static bool force_next_full;
 static c1_linux_display_stats display_stats;
 
 static bool write_sysfs_digit(const char *path, char digit, int *error_number)
@@ -103,6 +104,7 @@ static c1_status write_frame(const uint8_t *frame,
     int refresh_error = 0;
     bool frame_written = false;
     bool refresh_requested = false;
+    bool effective_refresh = request_refresh || force_next_full;
     c1_status emit_status;
 
     if (frame == NULL || size != C1_DISPLAY_FRAME_BYTES || sink.emit == NULL) {
@@ -116,14 +118,14 @@ static c1_status write_frame(const uint8_t *frame,
         }
         return C1_STATUS_IO_ERROR;
     }
-    if (!request_refresh && cached_frame_valid &&
+    if (!effective_refresh && cached_frame_valid &&
         memcmp(cached_frame, frame, C1_DISPLAY_FRAME_BYTES) == 0) {
         ++display_stats.unchanged_skips;
         c1_app_lease_release(lease_guard);
         return emit_result(sink, false, false, true, false, 0, 0);
     }
 
-    if (request_refresh) {
+    if (effective_refresh) {
         refresh_requested = arm_full_refresh(&refresh_error);
     }
 
@@ -147,8 +149,9 @@ static c1_status write_frame(const uint8_t *frame,
         memcpy(cached_frame, frame, C1_DISPLAY_FRAME_BYTES);
         cached_frame_valid = true;
         ++display_stats.writes;
-        if (request_refresh && refresh_requested) {
+        if (effective_refresh && refresh_requested) {
             ++display_stats.full_refreshes;
+            force_next_full = false;
         }
     }
     c1_app_lease_release(lease_guard);
@@ -162,7 +165,7 @@ static c1_status write_frame(const uint8_t *frame,
     if (emit_status != C1_STATUS_OK) {
         return emit_status;
     }
-    return frame_written && (!request_refresh || refresh_requested) ? C1_STATUS_OK : C1_STATUS_IO_ERROR;
+    return frame_written && (!effective_refresh || refresh_requested) ? C1_STATUS_OK : C1_STATUS_IO_ERROR;
 }
 
 c1_status c1_linux_display_write_frame(void *context,
@@ -193,4 +196,10 @@ void c1_linux_display_get_stats(c1_linux_display_stats *stats)
 void c1_linux_display_reset_cache(void)
 {
     cached_frame_valid = false;
+}
+
+void c1_linux_display_invalidate_cache(void)
+{
+    cached_frame_valid = false;
+    force_next_full = true;
 }

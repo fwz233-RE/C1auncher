@@ -38,6 +38,17 @@ type pictureState struct {
 	confirmDelete    bool
 }
 
+func (state pictureState) isCurrentRaw() bool {
+	if state.selected < 0 || state.selected >= len(state.pictures) {
+		return false
+	}
+	p := state.pictures[state.selected]
+	if p.Path != "" {
+		return isRawPicturePath(p.Path)
+	}
+	return isRawPicturePath(p.Name)
+}
+
 func (state pictureState) shouldDrawGray32() bool {
 	return state.immersive && state.current != nil && !state.loading &&
 		!state.confirmWallpaper && !state.confirmDelete &&
@@ -93,7 +104,13 @@ func (state *pictureState) handle(event c1device.Event) (bool, bool) {
 				state.notice = "请先等待图片加载完成"
 				return true, false
 			}
-			if err := saveWallpaper(state.picturesDir, renderImmersive(state.current)); err != nil {
+			frame := renderImmersive(state.current)
+			var gray *c1device.Gray32Frame
+			if !state.isCurrentRaw() {
+				renderedGray := renderImmersiveGray32(state.current)
+				gray = &renderedGray
+			}
+			if err := saveWallpaperWithGray32(state.picturesDir, frame, gray); err != nil {
 				state.notice = "壁纸保存失败"
 				fmt.Printf("wallpaper: %v\n", err)
 			} else {
@@ -107,7 +124,7 @@ func (state *pictureState) handle(event c1device.Event) (bool, bool) {
 		}
 		removed := state.pictures[state.selected]
 		// The fixed wallpaper is managed only through the explicit save action.
-		if strings.EqualFold(removed.Name, "wallpaper.raw") {
+		if isProtectedWallpaperName(removed.Name) || isProtectedWallpaperName(removed.Path) {
 			state.notice = "当前壁纸不能在这里删除"
 			return true, false
 		}

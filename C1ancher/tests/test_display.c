@@ -172,10 +172,34 @@ int main(void)
     assert(strcmp(g_ops[0].path, "fast_refresh_only") == 0);
     assert(strcmp(g_ops[1].path, "device") == 0);
 
+    /* 7. Invalidate cache (after gray32 lock) forces next fast write to upgrade to full refresh once. */
+    reset_test_state();
+    assert(c1_linux_display_write_frame_fast(NULL, frame_a, sizeof(frame_a), sink) == C1_STATUS_OK);
+    assert(g_op_count == 1U && strcmp(g_ops[0].path, "device") == 0);
+    c1_linux_display_invalidate_cache();
+    /* Lease contention must not consume force_next_full. */
+    g_op_count = 0U;
+    g_lease_mode = 1;
+    assert(c1_linux_display_write_frame_fast(NULL, frame_a, sizeof(frame_a), sink) == C1_STATUS_OK);
+    assert(g_op_count == 0U);
+    g_lease_mode = 0;
+    /* reset_cache alone must also preserve force_next_full. */
+    c1_linux_display_reset_cache();
+    /* Even an identical frame must perform a full refresh once. */
+    assert(c1_linux_display_write_frame_fast(NULL, frame_a, sizeof(frame_a), sink) == C1_STATUS_OK);
+    assert(g_op_count == 3U);
+    assert(strcmp(g_ops[0].path, "fast_refresh_only") == 0 && g_ops[0].first_byte == '0');
+    assert(strcmp(g_ops[1].path, "refresh") == 0 && g_ops[1].first_byte == '1');
+    assert(strcmp(g_ops[2].path, "device") == 0 && g_ops[2].first_byte == 0xaa);
+    /* Subsequent fast write with changed frame returns to fast device-only path. */
+    g_op_count = 0U;
+    assert(c1_linux_display_write_frame_fast(NULL, frame_b, sizeof(frame_b), sink) == C1_STATUS_OK);
+    assert(g_op_count == 1U && strcmp(g_ops[0].path, "device") == 0 && g_ops[0].first_byte == 0x55);
+
     c1_linux_display_get_stats(&stats);
-    assert(stats.writes == 4U);
-    assert(stats.full_refreshes == 2U);
+    assert(stats.writes == 7U);
+    assert(stats.full_refreshes == 3U);
     assert(stats.unchanged_skips == 1U);
-    assert(stats.lease_skips == 1U);
+    assert(stats.lease_skips == 2U);
     return 0;
 }
