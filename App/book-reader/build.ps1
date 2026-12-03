@@ -25,9 +25,9 @@ $oldCGO = $env:CGO_ENABLED
 try {
     $env:GOOS = 'windows'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
     Remove-Item Env:GOMIPS -ErrorAction SilentlyContinue
-    & $go test ./...
+    & $go test -tags headless ./...
     if ($LASTEXITCODE -ne 0) { throw 'Host tests failed.' }
-    & $go vet ./...
+    & $go vet -tags headless ./...
     if ($LASTEXITCODE -ne 0) { throw 'Host vet failed.' }
     $env:GOOS = 'linux'; $env:GOARCH = 'mipsle'; $env:GOMIPS = 'hardfloat'
     & $go build -trimpath -ldflags "-s -w -X main.version=$Version" -o $OutputPath .
@@ -42,6 +42,6 @@ try {
     Pop-Location
 }
 $wslPath = '/mnt/' + $OutputPath.Substring(0, 1).ToLowerInvariant() + '/' + $OutputPath.Substring(3).Replace('\', '/')
-wsl.exe -d Ubuntu-22.04 -- sh -lc "set -eu; file '$wslPath' | grep -q 'ELF 32-bit LSB executable, MIPS'; file '$wslPath' | grep -q 'statically linked'; readelf -A '$wslPath' | grep -q 'Hard float (double precision)'; ! readelf -l '$wslPath' | grep -q INTERP"
+wsl.exe sh -lc "set -eu; file '$wslPath' | grep -q 'ELF 32-bit LSB executable, MIPS'; file '$wslPath' | grep -q 'statically linked'; readelf -A '$wslPath' | grep -q 'Hard float (double precision)'; ! readelf -l '$wslPath' | grep -q INTERP"
 if ($LASTEXITCODE -ne 0) { throw 'The book-reader binary failed MIPS ABI validation.' }
 Write-Output $OutputPath

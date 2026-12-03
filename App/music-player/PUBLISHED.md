@@ -1,3 +1,23 @@
+# Music Player 0.3.8 发布记录
+
+2026-12-03 已使用作者 `fwz233` 发布令牌上传至 C1-Slim 正式应用仓库，并从公网重新下载服务端归档完成哈希与内容回验。
+
+- ID：`music-player`；显示名：`Music Player`；作者：`fwz233`
+- 版本：`0.3.8`；入口：`music-player`；保留既有启动方式，清单为 `C1PKG-PACKAGE 1`
+- 发布及回验时目录序列：`231`
+- 服务端归档：`objects/d04a6f166d1ee7ea75f5b46cc8436dc18cc88bb3c79d095810c2f8ba6029b640.tar.gz`
+- 服务端包大小：`6,937,387` 字节（较 `0.3.7` 的 `21,159,343` 字节减小 `67.2%`）
+- 服务端包 SHA256：`d04a6f166d1ee7ea75f5b46cc8436dc18cc88bb3c79d095810c2f8ba6029b640`
+- 本地/服务端 ELF（`payload/music-player`，`3,866,817` 字节）SHA256：`e3430ba9a3335d076a8327b40d16af4e7e937a5c9dc645177d703dce3517797f`
+
+## 0.3.8 变更与验证
+
+- **设备安装包瘦身**：移除随包内嵌的离线源码压缩包（`14.2 MiB`），完整对应源码托管于 GitHub 公开仓库 `fwz233-RE/C1auncher`；打包脚本 `tools/prepare_release.py` 保留可选 `--bundle-source` 参数按需生成离线源码归档。
+- **零功能删减与完整许可**：保留 0.3.7 全部功能（C1ancher 2.10.0 硬件 32 灰阶直驱与局部刷新、FLAC 内嵌封面与 `G` 键切换），继续随包提供原样 MiSans Normal 4.003（SHA256 `1a5f4112daaa9473747c6834041646cc9b2c338cb40ab5dbb2f0161f8968ca10`）及官方中英许可文档、`LICENSE`（GPL-3.0-only）与全部 Go / `golang.org/x` 许可声明，共 17 个 payload 文件。
+- **验证通过**：Windows 主机 `go test -tags headless` / `go vet -tags headless`、`linux/mipsle` `go vet` 及静态 MIPS32r2 硬浮点 ABI 校验全部通过，公网回下归档与包内 ELF 逐字节一致。
+
+---
+
 # Music Player 0.3.7 发布记录
 
 2026-12-02 已使用作者 `fwz233` 发布令牌上传至 C1-Slim 正式应用仓库，并从公网重新下载服务端归档完成哈希与内容回验。

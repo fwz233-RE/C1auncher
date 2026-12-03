@@ -1,4 +1,4 @@
-# Book Reader 0.1.23
+# Book Reader 0.1.24
 
 ## 持久化路径与存储检查
 
@@ -61,7 +61,7 @@
 
 ## 测试
 
-在此目录运行 `go test ./...` 和 `go vet ./...`。
+在此目录运行 `go test -tags headless ./...` 和 `go vet -tags headless ./...`。
 
 可选环境变量：
 
@@ -72,6 +72,6 @@
 
 ## 构建与预览
 
-运行 `build.ps1 -Version 0.1.23`，默认输出至仓库 `build/book-reader-0.1.23/payload/book-reader`。构建会运行主机测试和 vet，生成静态 MIPS 小端硬浮点 ELF 并检查 ABI。字库已内嵌，不需要本机 TTF 文件。主机预览在设置 `C1_UI_PREVIEW_DIR` 后由测试生成，`native-body.png` 使用合成示例文字而非书籍摘录。
+运行 `build.ps1 -Version 0.1.24`，默认输出至仓库 `build/book-reader-0.1.24/payload/book-reader`。构建会运行主机测试和 vet，生成静态 MIPS 小端硬浮点 ELF 并检查 ABI。字库已内嵌，不需要本机 TTF 文件。主机预览在设置 `C1_UI_PREVIEW_DIR` 后由测试生成，`native-body.png` 使用合成示例文字而非书籍摘录。
 
 回归测试覆盖：无卷书籍、卷首正文、空卷、重复卷标题及补充正文、中文/大写/阿拉伯卷号、卷号缺失及倒序回退、分隔线、UTF-8/BOM/CRLF/GB18030、旧缓存和存档兼容、目录展开收起、确定键打开章节、跨卷翻页、书签来源、顶排数字及小数百分比输入、删除/取消/非法输入处理和真实书籍跳转。
