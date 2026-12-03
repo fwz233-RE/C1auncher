@@ -15,10 +15,11 @@
 
 ## 从这里开始
 
-1. 阅读 [设备应用开发入门](docs/app-development.md)。
-2. 从 [最小 C 应用](examples/hello/README.md) 开始，或参考下面的完整应用。
-3. 从 [发布器 1.1.0](https://github.com/fwz233-RE/C1auncher/releases/tag/publisher-v1.1.0) 下载 `C1Slim-Publisher-1.1.0.zip`，解压后保留整个目录，双击 EXE 可自助注册作者和发布应用。
-4. 按 [打包与发布说明](docs/publishing.md) 上传应用。用户在设备 APP 列表刷新后自行下载安装。
+1. 阅读 [设备应用开发入门](docs/app-development.md)；若使用 AI 辅助开发，可直接将 [AI Agent 开发速查手册](docs/ai-agent-guide.md) 整篇复制作为上下文。
+2. 查阅硬件接口手册：[显示开发手册（黑白 / 静态 32 灰阶 / 动态 30fps 灰阶）](docs/display-sdk.md) 与 [中文输入法接入指南](docs/ime-sdk.md)。
+3. 从 [最小 C 应用](examples/hello/README.md) 开始，或参考下面的完整应用。
+4. 从 [发布器 1.1.0](https://github.com/fwz233-RE/C1auncher/releases/tag/publisher-v1.1.0) 下载 `C1Slim-Publisher-1.1.0.zip`，解压后保留整个目录，双击 EXE 可自助注册作者和发布应用。
+5. 按 [打包与发布说明](docs/publishing.md) 上传应用。用户在设备 APP 列表刷新后自行下载安装。
 
 ## 源码目录
 
@@ -35,18 +36,18 @@
 - [`App/refresh-test/`](App/refresh-test/README.md)：屏幕刷新测试，全键盘调速、可拍摄帧编号及提交时序日志。
 - [`App/cardenza-synth/`](App/cardenza-synth/README.md)：CardenzaSynth 四轨 Groovebox 合成器与四步交互式八音盒引导（296×152 墨水屏适配、中文拼音工程命名、内置采样包与一键 WAV 导出）。
 - [`Pinao/`](Pinao/README.md)：钢琴应用；保留原目录拼写。
-- [`term-ime/`](term-ime/README.md)：Linux 终端中文输入法，内置 Rime 与依赖源码；[`integration/`](term-ime/integration/README.md) 提供独立服务和纯 C 客户端。MIPS 构建、预编译词典及验证边界见该目录文档；输入法尚未在应用商店公开发布。
+- [`term-ime/`](term-ime/README.md)：Linux 终端中文输入法独立源码（Rime + OpenCC）；[`integration/`](term-ime/integration/README.md) 提供独立服务和纯 C17 客户端。中文输入法已自 `C1ancher 2.10.0` 起内置随核心 OTA 分发并向第三方应用开放，接入说明见 [中文输入法接入指南](docs/ime-sdk.md)；独立构建、预编译词典及验证边界见该目录文档。
 - [`ChiChuGames/`](ChiChuGames/README.md)：游戏应用。
 - [`examples/hello/`](examples/hello/README.md)：不依赖其他项目的终端应用示例。
 - [`simulator/`](simulator/README.md)：QEMU MIPS 应用兼容环境，在电脑上显示原版电子纸画面、输入按键、播放音频，并调试本地编译的核心和应用。
 
 公开源码统一在本仓库维护。服务器、发布器、InkWars 和 Windows 安装器源码仅在本地保留，不随本轮源码提交上传；发布器的使用方法见 [打包与发布说明](docs/publishing.md)。旧版本提交和标签保留；核心源码位于 `C1ancher/`，旧文档中的仓库根构建命令需先进入该目录。
 
-维护者的唯一主项目目录为 `D:\c1slim`，发布材料统一归档到项目内的 `build/release-2.9.12/`，不再维护盘符根目录下的平行发布源码目录。`build/`、凭据、个人数据和本地运行记录不提交到 GitHub。
+维护者的唯一主项目目录为 `D:\c1slim`，发布材料统一归档到项目内的 `build/release-<version>/`，不再维护盘符根目录下的平行发布源码目录。`build/`、凭据、个人数据和本地运行记录不提交到 GitHub。
 
 ## 目标设备与构建
 
-设备屏幕为 296×152 黑白电子纸，使用实体键盘。设备程序的目标为 Linux、MIPS 小端、ELF32、o32、MIPS32/MIPS32r2、双精度硬浮点、静态链接。电脑上的 Windows EXE、APK 或 x86 Linux 程序不能作为设备应用上传。
+设备屏幕为 296×152 电子纸，使用实体键盘。`C1ancher 2.10.0+` / `2.10.1` 统一支持三种显示模式（全版本兼容的 1-bit 黑白、静态 32 灰阶与动态 30fps 32 灰阶，详见 [显示开发手册](docs/display-sdk.md)）。设备程序的目标为 Linux、MIPS 小端、ELF32、o32、MIPS32/MIPS32r2、双精度硬浮点、静态链接。电脑上的 Windows EXE、APK 或 x86 Linux 程序不能作为设备应用上传。
 
 核心组件使用 C 和 MIPS 交叉工具链；普通应用也有 Go 示例。具体依赖和命令见 [开发入门](docs/app-development.md) 以及各应用 README。
 

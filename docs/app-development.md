@@ -4,12 +4,14 @@
 
 ## 1. 先选一个参考项目
 
+- AI Agent 速查上下文：[`docs/ai-agent-guide.md`](ai-agent-guide.md)，可直接整篇复制给 AI Agent 作为 ABI、显示、输入法与避坑规范。
+- 显示接口开发手册：[`docs/display-sdk.md`](display-sdk.md)，完整覆盖 1-bit 黑白、静态 32 灰阶与动态 30fps 灰阶三种模式、`C1E1`/`C1R1` 会话协议与租约透传。
 - 第一个程序：[`examples/hello`](../examples/hello/README.md)，标准 C 终端应用，不需要图形库。
-- 图形、文字与按键：[`App/book-reader`](../App/book-reader/README.md)、[`App/pic`](../App/pic/README.md)。
-- 共用设备接口：`App/c1device/`，供同级 Go 应用通过本地模块引用。
+- 图形、文字与按键：[`App/book-reader`](../App/book-reader/README.md)、[`App/pic`](../App/pic/README.md)、[`App/c1video`](../App/c1video/)。
+- 共用设备接口：[`App/c1device/`](../App/c1device/README.md)，供同级 Go 应用通过本地模块引用。
 - 中文输入法接入：[`docs/ime-sdk.md`](ime-sdk.md)，说明如何通过 Go（`App/c1device`）或纯 C17 SDK 调用桌面内置中文拼音输入法服务（`/run/c1-ime/socket`）。
 - 音乐播放：[`App/music-player`](../App/music-player/README.md)。
-- 实时音频和按键：[`Pinao`](../Pinao/README.md)。
+- 实时音频和按键：[`Pinao`](../Pinao/README.md)、[`App/cardenza-synth`](../App/cardenza-synth/README.md)。
 - 游戏实现：[`ChiChuGames`](../ChiChuGames/README.md)。
 
 保留 `App/` 内各目录的相对位置；其 Go 模块通过 `replace c1device => ../c1device` 引用共用代码。不要只复制某个应用目录后遗漏共用模块。
@@ -55,10 +57,10 @@
 ## 3. 遵守设备运行约定
 
 - 目标为 Linux、ELF32、MIPS 小端、o32、MIPS32/MIPS32r2、双精度硬浮点、静态链接。
-- 屏幕为 296×152 黑白电子纸。图形应用应按变化刷新，避免持续全屏刷新和忙等待。
+- 屏幕为 296×152 电子纸，支持三种显示模式：全版本兼容的 1-bit 黑白（内核 `/dev/epaper_lcd` 或会话 `FAST_BW`）、`2.10.0+` 静态 32 灰阶以及 `2.10.0+`/`2.10.1` 动态 30fps 32 灰阶（详见 [`docs/display-sdk.md`](display-sdk.md)）。图形应用应按变化刷新，避免持续全屏刷新、静止时保持动态高压和忙等待，并在旧核心下安全回退到黑白通道。
 - 按键、屏幕和音频设备的使用方式参考现有实现；不要把桌面系统的设备路径和行为直接套用到掌机。
 - 退出时释放文件、音频和输入设备等资源，避免残留子进程。启动、保活与回收机制可参考核心目录下的 `src/launcher/`、`src/platform/app_lease.*`、`src/update/supervise.*` 和 `scripts/app-daemon-bootstrap.sh`。
-- 阅读、音乐、图片的用户媒体目录分别为 `/storage/mtp/Book`、`/storage/mtp/Music` 和 `/storage/mtp/Pic`；这些个人媒体不随源码分发。
+- 阅读、音乐、图片、视频的用户媒体目录分别为 `/storage/mtp/Book`、`/storage/mtp/Music`、`/storage/mtp/Pic` 和 `/storage/mtp/Video`；这些个人媒体不随源码分发。
 - 应用包只携带运行必需资源。可写用户数据不要当成发行资源打包，具体保存位置按应用已有约定处理。
 - 普通应用不要修改系统启动流程、核心签名配置或其他应用的数据。
 
