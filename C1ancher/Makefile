@@ -274,6 +274,7 @@ $(BUILD_DIR)/target/src/services/terminal.o: private CPPFLAGS += -DC1_TERMINAL_I
 $(BUILD_DIR)/target/src/services/terminal.o: $(BUILD_DIR)/target/terminal-idle-image.h
 # These tests compile terminal.c directly (including the white-box fault test).
 IDLE_HOST_CONSUMERS := $(BUILD_DIR)/host/src/services/terminal.o $(HOST_TERMINAL_LIFECYCLE_TEST) \
+	$(BUILD_DIR)/host-terminal-utf8-tests \
 	$(BUILD_DIR)/host-terminal-idle-faults-tests $(BUILD_DIR)/host-automatic-shutdown-tests \
 	$(BUILD_DIR)/host-desktop-key-bridge-tests
 $(IDLE_HOST_CONSUMERS): private CPPFLAGS += -DC1_TERMINAL_IDLE_BLOB_HEADER=\"$(abspath $(BUILD_DIR)/host/terminal-idle-image.h)\"
@@ -490,14 +491,20 @@ $(BUILD_DIR)/host-desktop-tests: tests/test_desktop.c src/ui/preferences.c src/u
 desktop-test: $(BUILD_DIR)/host-desktop-tests
 	$(BUILD_DIR)/host-desktop-tests
 
-$(BUILD_DIR)/host-wallpaper-tests: tests/test_wallpaper.c src/ui/wallpaper.c src/platform/media_directories.c $(PROJECT_HEADERS) | $(BUILD_DIR)
-	$(HOST_CC) $(CPPFLAGS) $(COMMON_CFLAGS) tests/test_wallpaper.c src/ui/wallpaper.c src/platform/media_directories.c -o $@
+$(BUILD_DIR)/host-wallpaper-tests: tests/test_wallpaper.c src/ui/wallpaper.c src/platform/media_directories.c src/security/sha256.c src/security/secure_file.c $(PROJECT_HEADERS) | $(BUILD_DIR)
+	$(HOST_CC) $(CPPFLAGS) $(COMMON_CFLAGS) tests/test_wallpaper.c src/ui/wallpaper.c src/platform/media_directories.c src/security/sha256.c src/security/secure_file.c -Wl,--gc-sections -o $@
 
-.PHONY: wallpaper-test
+.PHONY: wallpaper-test terminal-utf8-test
 wallpaper-test: $(BUILD_DIR)/host-wallpaper-tests
 	$(BUILD_DIR)/host-wallpaper-tests
 
-host-test: desktop-test wallpaper-test
+$(BUILD_DIR)/host-terminal-utf8-tests: tests/test_terminal_utf8.c src/services/terminal.c src/platform/liveness.c $(PROJECT_HEADERS) | $(BUILD_DIR)
+	$(HOST_CC) $(CPPFLAGS) $(COMMON_CFLAGS) tests/test_terminal_utf8.c src/services/terminal.c src/platform/liveness.c -o $@
+
+terminal-utf8-test: $(BUILD_DIR)/host-terminal-utf8-tests
+	$(BUILD_DIR)/host-terminal-utf8-tests
+
+host-test: desktop-test wallpaper-test terminal-utf8-test
 host-test: desktop-service-test
 
 $(BUILD_DIR):

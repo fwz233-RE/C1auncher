@@ -55,7 +55,7 @@ func loadPictureContext(ctx context.Context, path string) (image.Image, error) {
 	if !os.SameFile(info, opened) || opened.Size() != info.Size() {
 		return nil, fmt.Errorf("图片正在修改，请刷新重试")
 	}
-	if strings.EqualFold(filepath.Ext(path), ".raw") {
+	if isRawPicturePath(path) {
 		if info.Size() != c1device.FrameBytes {
 			return nil, fmt.Errorf("RAW必须是296×152的5624字节壁纸")
 		}
@@ -66,6 +66,10 @@ func loadPictureContext(ctx context.Context, path string) (image.Image, error) {
 		return imageFromFrame(frame), nil
 	}
 	return lowmem.Decode(ctx, file, c1device.DisplayWidth, c1device.DisplayHeight)
+}
+
+func isRawPicturePath(path string) bool {
+	return strings.EqualFold(filepath.Ext(path), ".raw")
 }
 
 func pictureErrorNotice(err error) string {

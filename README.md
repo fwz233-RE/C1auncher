@@ -4,9 +4,9 @@
 
 ## 下载与安装
 
-**当前设备核心版本为 2.10.1（更新序列 32）**，内建纯用户态 **32 灰阶与动态高刷 EPD 直驱底座（含内置 30fps 动态像素响应表）** 以及 **内置中文拼音输入法（Rime + OpenCC 预编译词库）**，详见 [2.10.1 版本说明](C1ancher/docs/release-2.10.1.md) 与 [2.10.0 版本说明](C1ancher/docs/release-2.10.0.md)。
+**当前设备核心版本为 2.10.2（更新序列 33）**，内建纯用户态 **32 灰阶与动态高刷 EPD 直驱底座（含内置 30fps 动态像素响应表与 32 灰阶待机壁纸）** 以及 **内置中文拼音输入法（Rime + OpenCC 预编译词库）**，详见 [2.10.2 版本说明](C1ancher/docs/release-2.10.2.md)、[2.10.1 版本说明](C1ancher/docs/release-2.10.1.md) 与 [2.10.0 版本说明](C1ancher/docs/release-2.10.0.md)。
 
-> **重要提示（旧版用户升级必读）**：已升级至 `2.10.0` 的设备可直接通过无线 OTA 升级至 `2.10.1`。因早期核心签名私钥已遗失，更早版本设备（`2.9.12` 及以前）无法直接无线 OTA，请先前往 [C1ancher 2.10.0 Release](https://github.com/fwz233-RE/C1auncher/releases/tag/v2.10.0) 使用一键刷机工具完成一次 USB 覆盖升级以切换至新签名公钥，随后即可正常无线 OTA 至 `2.10.1` 及后续版本。
+> **重要提示（旧版用户升级必读）**：已升级至 `2.10.0` / `2.10.1` 的设备可直接通过无线 OTA 升级至 `2.10.2`。因早期核心签名私钥已遗失，更早版本设备（`2.9.12` 及以前）无法直接无线 OTA，请先前往 [C1ancher 2.10.0 Release](https://github.com/fwz233-RE/C1auncher/releases/tag/v2.10.0) 使用一键刷机工具完成一次 USB 覆盖升级以切换至新签名公钥，随后即可正常无线 OTA 至 `2.10.2` 及后续版本。
 
 [v2.10.0 Release](https://github.com/fwz233-RE/C1auncher/releases/tag/v2.10.0) 提供两个核心文件：
 
@@ -28,7 +28,7 @@
 - [`App/book-reader/`](App/book-reader/README.md)：阅读器。
 - [`App/anki/`](App/anki/README.md)：离线类 Anki 间隔重复背单词应用（支持 Anki 导出的 TXT/TSV 词表、SM-2 算法与内置 IPA 音标点阵字库）。
 - [`App/music-player/`](App/music-player/README.md)：音乐播放器。
-- [`App/pic/`](App/pic/README.md)：图片浏览器（支持 32 灰阶与旧核心黑白回退）。
+- [`App/pic/`](App/pic/README.md)：图片浏览器（支持 32 灰阶全屏预览、32 灰阶待机壁纸伴生保存与旧核心黑白回退）。
 - [`App/c1video/`](App/c1video/)：动态 32 灰阶 `.c1v` 视频播放器（基于 `C1ancher epd session`）。
 - [`App/usb-audio/`](App/usb-audio/README.md)：USB 声卡/麦克风桥接（UAC1 48 kHz）。
 - [`App/pelican/`](App/pelican/README.md)：骑自行车的鹈鹕动画（36 帧 32 灰阶 30fps 动态播放、暂停高清定格，兼容旧核心黑白回退）。

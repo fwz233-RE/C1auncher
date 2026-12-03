@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <locale.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -173,6 +174,15 @@ static int open_pty_master(char *slave_name, size_t capacity)
     return master;
 }
 
+#define C1_TERMINAL_UTF8_PROMPT_SETUP                                         \
+    "if [[ ! ${C1_TERMINAL_UTF8_READY+x} ]]; then "                           \
+    "C1_TERMINAL_UTF8_READY=1; "                                              \
+    "builtin bind 'set input-meta on' 2>/dev/null; "                          \
+    "builtin bind 'set output-meta on' 2>/dev/null; "                         \
+    "builtin bind 'set convert-meta off' 2>/dev/null; "                       \
+    "builtin bind 'set enable-meta-key off' 2>/dev/null; "                    \
+    "fi; "
+
 static void child_exec(int master,
                        const char *slave_name,
                        unsigned int columns,
@@ -193,6 +203,15 @@ static void child_exec(int master,
     if (slave < 0 || ioctl(slave, TIOCSCTTY, 0) != 0) {
         _exit(126);
     }
+#ifdef IUTF8
+    {
+        struct termios tio;
+        if (tcgetattr(slave, &tio) == 0) {
+            tio.c_iflag |= IUTF8;
+            (void)tcsetattr(slave, TCSANOW, &tio);
+        }
+    }
+#endif
     memset(&window, 0, sizeof(window));
     window.ws_col = (unsigned short)columns;
     window.ws_row = (unsigned short)rows;
@@ -220,6 +239,15 @@ static void child_exec(int master,
     (void)setenv("USER", "root", 1);
     (void)setenv("LOGNAME", "root", 1);
     (void)setenv("C1_C1ANCHER_TERMINAL", "1", 1);
+    if (setlocale(LC_CTYPE, "C.UTF-8") != NULL ||
+        access("/usr/lib/locale/C.UTF-8", F_OK) == 0) {
+        (void)setenv("LANG", "C.UTF-8", 1);
+        (void)setenv("LC_CTYPE", "C.UTF-8", 1);
+    } else if (setlocale(LC_CTYPE, "en_US.UTF-8") != NULL ||
+               access("/usr/lib/locale/en_US.UTF-8", F_OK) == 0) {
+        (void)setenv("LANG", "en_US.UTF-8", 1);
+        (void)setenv("LC_CTYPE", "en_US.UTF-8", 1);
+    }
     if (access("/usr/data", X_OK) == 0 && chdir("/usr/data") != 0 && chdir("/") != 0) {
         _exit(126);
     }
@@ -246,6 +274,7 @@ static void child_exec(int master,
         }
         if (unsetenv("SHELLOPTS") != 0 || unsetenv("BASHOPTS") != 0 ||
             unsetenv("BASH_ENV") != 0 || unsetenv("ENV") != 0 ||
+            unsetenv("C1_TERMINAL_UTF8_READY") != 0 ||
             setenv("PS0", "", 1) != 0 || setenv("PS1", "\\s-\\v\\$ ", 1) != 0 ||
             setenv("PS2", "> ", 1) != 0 || setenv("PS4", "+ ", 1) != 0 ||
             /* Missing private symbols must fail dlopen, not kill Bash later
@@ -256,25 +285,28 @@ static void child_exec(int master,
         if (setenv(C1_TERMINAL_IDLE_FD_ENV, descriptor, 1) != 0) _exit(126);
 #ifdef C1_TERMINAL_IDLE_BLOB_HEADER
         {
-            char helper[64], startup[1024];
+            char helper[64], startup[1536];
             image_fd = embedded_idle_helper();
             /* Production never trusts an inherited helper path. */
             (void)unsetenv(C1_TERMINAL_IDLE_HELPER_ENV);
             (void)unsetenv(C1_TERMINAL_IDLE_IMAGE_FD_ENV);
             if (image_fd < 0) {
                 close(prompt);
-                (void)setenv("PROMPT_COMMAND", ":", 1);
+                (void)setenv("PROMPT_COMMAND",
+                             "{ " C1_TERMINAL_UTF8_PROMPT_SETUP ":; }", 1);
                 fputs("C1ancher: terminal idle verification unavailable (embedded module); "
                       "automatic shutdown is protected.\n", stderr);
             } else {
+                int written;
                 snprintf(helper, sizeof(helper), "/proc/self/fd/%d", image_fd);
                 snprintf(descriptor, sizeof(descriptor), "%d", image_fd);
                 if (setenv(C1_TERMINAL_IDLE_HELPER_ENV, helper, 1) != 0 ||
                     setenv(C1_TERMINAL_IDLE_IMAGE_FD_ENV, descriptor, 1) != 0) _exit(126);
                 /* Close the image even when dlopen/ABI installation fails. On
                  * success the helper closes it and unsets IMAGE_FD itself. */
-                snprintf(startup, sizeof(startup),
-                    "{ if [[ ${C1_TERMINAL_IDLE_IMAGE_FD+x} ]]; then "
+                written = snprintf(startup, sizeof(startup),
+                    "{ " C1_TERMINAL_UTF8_PROMPT_SETUP
+                    "if [[ ${C1_TERMINAL_IDLE_IMAGE_FD+x} ]]; then "
                     "if builtin enable -f \"$C1_TERMINAL_IDLE_HELPER\" c1_terminal_idle && "
                     "builtin c1_terminal_idle; then :; else "
                     "builtin echo 'C1ancher: terminal idle module incompatible; automatic shutdown is protected.' >&2; "
@@ -282,13 +314,15 @@ static void child_exec(int master,
                     "if [[ ${C1_TERMINAL_IDLE_IMAGE_FD+x} ]]; then builtin eval 'exec %d<&-'; fi; "
                     "builtin unset C1_TERMINAL_IDLE_IMAGE_FD C1_TERMINAL_IDLE_HELPER; "
                     "else builtin c1_terminal_idle 2>/dev/null; fi; }", prompt, image_fd);
-                if (setenv("PROMPT_COMMAND", startup, 1) != 0) _exit(126);
+                if (written < 0 || (size_t)written >= sizeof(startup) ||
+                    setenv("PROMPT_COMMAND", startup, 1) != 0) _exit(126);
             }
         }
 #else
         /* Standalone builds must opt in explicitly; never infer a sidecar. */
         if (setenv("PROMPT_COMMAND",
-                   "{ builtin type -t c1_terminal_idle >/dev/null || "
+                   "{ " C1_TERMINAL_UTF8_PROMPT_SETUP
+                   "builtin type -t c1_terminal_idle >/dev/null || "
                    "builtin enable -f \"$C1_TERMINAL_IDLE_HELPER\" c1_terminal_idle; "
                    "builtin c1_terminal_idle; } 2>/dev/null", 1) != 0) _exit(126);
 #endif
