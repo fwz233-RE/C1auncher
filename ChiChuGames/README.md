@@ -11,6 +11,10 @@ Ubuntu / WSL 安装 `build-essential`、`gcc-mipsel-linux-gnu` 和 `binutils-mip
 
 设备产物为 `build/C1ancher-chichugames`。目标为静态 MIPS32r2、小端、o32、硬浮点程序。源码中的字体和音效数组已经生成，普通构建不需要下载原始资源，也不需要执行资源生成器。
 
+### 显示驱动适配（0.1.4+）
+
+自 `0.1.4` 起，`src/platform/display.c` 在初始化时先通过 `/usr/data/c1/bin/C1ancher epd probe`（可用 `C1_EPD_BIN` 覆盖路径）探测直驱能力，支持时拉起常驻 `C1ancher epd session`（透传 `C1_APP_LEASE_FD`）以 `FAST_BW` 差分快刷驱动全部 87 款游戏，退出时发送 `HANDOFF` 交还硬件并回收子进程；在旧核心、模拟器、探针未命中或会话异常时自动无缝回退到内核 `/dev/epaper_lcd`（也可设 `C1_CHICHO_EPD_MODE=kernel` 或 `C1_CHICHU_EPD_MODE=kernel` 强制走内核通道调试）。
+
 `make dump` 生成主机侧 PBM 预览，预览不等于实机屏幕验收。涉及实体按键、电子纸刷新、音频和退出资源释放的行为需要设备验证。
 
 ## 结构

@@ -22,11 +22,16 @@ const modeGuard = "/dev/shm/c1ancher-external-app.mode-guard"
 const evIOCGrab = 0x80044590 // MIPS _IOW('E', 0x90, int)
 
 type deviceDisplay struct {
-	fd, lease    int
-	inputs       []int
-	keys         chan uint16
-	stop, done   chan struct{}
-	previousFast string
+	fd, lease      int
+	inputs         []int
+	keys           chan uint16
+	stop, done     chan struct{}
+	previousFast   string
+	kernelFastOnly bool
+	epdSupported   bool
+	epd            epdSession
+	epdUsed        bool
+	dynActive      bool
 }
 
 func secureOpen(path string) (int, error) {
@@ -115,7 +120,14 @@ func openDisplay() (display, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &deviceDisplay{fd: -1, lease: lease, keys: make(chan uint16, 32), stop: make(chan struct{}), done: make(chan struct{})}
+	d := &deviceDisplay{
+		fd:           -1,
+		lease:        lease,
+		keys:         make(chan uint16, 32),
+		stop:         make(chan struct{}),
+		done:         make(chan struct{}),
+		epdSupported: probeEPD(),
+	}
 	fastChanged := false
 	fail := func(err error) (display, error) {
 		for _, fd := range d.inputs {
@@ -158,12 +170,12 @@ func openDisplay() (display, error) {
 			}
 		}
 	}
-	// Every non-full draw uses fast refresh, including the first draw.
-	// Attempt restoration even if a sysfs write reports an error.
+	// Every non-full draw uses fast refresh. Restore on failure/exit.
 	fastChanged = true
 	if err = control("fast_refresh_only", "1"); err != nil {
 		return fail(err)
 	}
+	d.kernelFastOnly = true
 	go d.readInput()
 	time.Sleep(150 * time.Millisecond) // let the core observe exclusive ownership
 	return d, nil
@@ -171,14 +183,49 @@ func openDisplay() (display, error) {
 
 func (d *deviceDisplay) events() <-chan uint16 { return d.keys }
 
+func (d *deviceDisplay) supportsEPD() bool { return d.epdSupported }
+
+func (d *deviceDisplay) ensureEPD() error {
+	if !d.epdSupported {
+		return errors.New("epd session unsupported")
+	}
+	if d.epd != nil {
+		return nil
+	}
+	sess, err := openDeviceEPDSession(d.lease, 2000)
+	if err != nil {
+		return err
+	}
+	d.epd = sess
+	d.epdUsed = true
+	d.kernelFastOnly = false
+	return nil
+}
+
 func (d *deviceDisplay) draw(f frame, full bool) (err error) {
+	if d.epd != nil {
+		if relErr := d.releaseEPD(); relErr != nil {
+			return relErr
+		}
+	}
 	// Deliberately never deduplicate frames: each call measures a real write
 	// attempt, and EAGAIN/EBUSY must reach the caller for per-call logging.
 	if full {
-		defer func() { err = errors.Join(err, control("fast_refresh_only", "1")) }()
+		// Strict order per display-sdk.md: fast_refresh_only=0, refresh=1, then write.
+		// Never reset fast_refresh_only back to 1 before the next non-full frame,
+		// so the async kernel disp_proc workqueue completes the full refresh waveform.
 		if err = control("fast_refresh_only", "0"); err != nil {
 			return err
 		}
+		if err = control("refresh", "1"); err != nil {
+			return err
+		}
+		d.kernelFastOnly = false
+	} else if !d.kernelFastOnly {
+		if err = control("fast_refresh_only", "1"); err != nil {
+			return err
+		}
+		d.kernelFastOnly = true
 	}
 	var n int
 	for {
@@ -193,22 +240,79 @@ func (d *deviceDisplay) draw(f frame, full bool) (err error) {
 	if n != len(f) {
 		return io.ErrShortWrite
 	}
-	if full {
-		if err = control("refresh", "1"); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
+func (d *deviceDisplay) drawFastBW(f frame, forceInitialWhite bool) error {
+	if err := d.endDynamic(); err != nil {
+		return err
+	}
+	if err := d.ensureEPD(); err != nil {
+		return err
+	}
+	return d.epd.DrawFastBW(f, forceInitialWhite)
+}
+
+func (d *deviceDisplay) drawStaticGray32(g gray32Frame, clear grayClearMode) error {
+	if err := d.endDynamic(); err != nil {
+		return err
+	}
+	if err := d.ensureEPD(); err != nil {
+		return err
+	}
+	return d.epd.DrawStaticGray32(g, clear)
+}
+
+func (d *deviceDisplay) beginDynamic(nativeClear bool) error {
+	if err := d.ensureEPD(); err != nil {
+		return err
+	}
+	if err := d.epd.BeginDynamic(nativeClear); err != nil {
+		return err
+	}
+	d.dynActive = true
+	return nil
+}
+
+func (d *deviceDisplay) drawDynamicFrame(g gray32Frame, targetDelayUs uint32) error {
+	if d.epd == nil || !d.dynActive {
+		return errors.New("dynamic session not active")
+	}
+	return d.epd.DrawDynamicFrame(g, targetDelayUs)
+}
+
+func (d *deviceDisplay) endDynamic() error {
+	if !d.dynActive || d.epd == nil {
+		d.dynActive = false
+		return nil
+	}
+	d.dynActive = false
+	return d.epd.EndDynamic()
+}
+
+func (d *deviceDisplay) releaseEPD() error {
+	err := d.endDynamic()
+	if d.epd != nil {
+		err = errors.Join(err, d.epd.Close())
+		d.epd = nil
+		d.kernelFastOnly = false
+	}
+	return err
+}
+
 func (d *deviceDisplay) close() error {
+	epdErr := d.releaseEPD()
 	close(d.stop)
 	<-d.done
 	for _, fd := range d.inputs {
 		unix.Close(fd)
 	}
-	// Restore the original global refresh policy before yielding the screen.
-	err := control("fast_refresh_only", d.previousFast)
+	// Restore fast_refresh_only=0 (and trigger full refresh if EPD was used)
+	// before yielding the display back to desktop.
+	err := errors.Join(epdErr, control("fast_refresh_only", "0"))
+	if d.epdUsed {
+		err = errors.Join(err, control("refresh", "1"))
+	}
 	err = errors.Join(err, unix.Close(d.fd), unix.Close(d.lease))
 	return err
 }

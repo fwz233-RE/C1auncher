@@ -3,7 +3,7 @@
 #define CCG_CONFIG_H
 
 #ifndef CCG_VERSION
-#define CCG_VERSION "0.1.1"
+#define CCG_VERSION "0.1.4"
 #endif
 #define CCG_NAME "CHICHU GAMES"
 
