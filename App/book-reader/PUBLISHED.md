@@ -1,3 +1,23 @@
+# Book Reader 0.1.24 发布记录
+
+2026-12-03 已使用作者 `fwz233` 发布令牌上传至 C1-Slim 正式应用仓库，并从公网重新下载服务端归档完成哈希与内容回验。
+
+- ID：`book-reader`；显示名：`Book Reader`；作者：`fwz233`
+- 版本：`0.1.24`；入口：`book-reader`；模式：`direct`（清单为 `C1PKG-PACKAGE 2`）
+- 发布及回验时目录序列：`231`
+- 服务端归档：`objects/1a40ef2e40ec4b0fb5822a461114226ade45623914ca926265e0aae29250c155.tar.gz`
+- 服务端包大小：`2,161,134` 字节（较 `0.1.23` 的 `17,759,511` 字节减小 `87.8%`）
+- 服务端包 SHA256：`1a40ef2e40ec4b0fb5822a461114226ade45623914ca926265e0aae29250c155`
+- 本地/服务端 ELF（`payload/book-reader`，`5,112,001` 字节）SHA256：`1997950569f8706a88a540187fb74a9bbffcaf99b4306629bc5c22aa7a4e8afc`
+
+## 0.1.24 变更与验证
+
+- **设备安装包瘦身**：移除随包内嵌的离线源码压缩包（`14.9 MiB`），完整对应源码托管于 GitHub 公开仓库 `fwz233-RE/C1auncher`；打包脚本 `tools/prepare_release.py` 保留可选 `--bundle-source` 参数按需生成离线源码归档。
+- **构建脚本适配与完整许可**：同步 `build.ps1` 与 `tools/prepare_release.py` 使用 `-tags headless` 适配当前 `c1device` 主机测试；功能与 0.1.23 保持一致，随包完整保留 `LICENSE`（GPL-3.0-only）、`font-LICENSE.txt`（GNU Unifont 16.0.04 SIL OFL 1.1）及 `licenses/` 全部 Go / `golang.org/x` 许可声明，共 15 个 payload 文件。
+- **验证通过**：Windows 主机 `go test -tags headless` / `go vet -tags headless`、`linux/mipsle` `go vet` 及静态 MIPS32r2 硬浮点 ABI 校验全部通过，公网回下归档与包内 ELF 逐字节一致。
+
+---
+
 # Book Reader 0.1.23 发布记录
 
 2026-09-26 已发布正式应用仓库，并从公网重新下载完成回验。

@@ -1,4 +1,4 @@
-# Music Player 0.3.7 — 墨水屏界面（32 灰阶适配）
+# Music Player 0.3.8 — 墨水屏界面（32 灰阶适配）
 
 本软件使用小米 MiSans Normal 字体（原始 4.003）。字体独立适用随包 `MiSans-LICENSE.pdf`（官方原件）及 `MiSans-LICENSE.txt`（完整提取文本）的《MiSans 字体知识产权许可协议》，不是 Apache/GPL 字体；完整来源及分发限制见 `MiSans-SOURCE.md`。仅随本应用分发未改动字体，不单独分发或改编字体。
 
@@ -46,7 +46,7 @@ Windows PowerShell：
 
 构建需要显式传新版本号：
 
-    .\build.ps1 -Version 0.3.7 -FontPath '<原始 MiSans-Normal.ttf 路径>' -OutputPath ..\..\build\music-player-0.3.7\payload\music-player
+    .\build.ps1 -Version 0.3.8 -FontPath '<原始 MiSans-Normal.ttf 路径>' -OutputPath ..\..\build\music-player-0.3.8\payload\music-player
 
 可通过 `C1_FONT_PATH`、`C1_MUSIC_DIR`、`C1_MUSIC_DISPLAY_SETTINGS`、`C1_MUSIC_VOLUME_SETTINGS` 覆盖运行路径。
 

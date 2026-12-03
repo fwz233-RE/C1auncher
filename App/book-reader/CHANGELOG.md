@@ -1,4 +1,13 @@
-# Book Reader 0.1.23（待发布）
+# Book Reader 0.1.24
+
+## 安装包瘦身
+
+- 设备端安装包移除内嵌的离线源码压缩包（约 14.9 MiB），完整对应源码统一托管在 GitHub 公开仓库 `fwz233-RE/C1auncher`，大幅降低下载体积与掌机存储占用。
+- 随包继续完整保留 `LICENSE`（GPL-3.0-only）、`font-LICENSE.txt`（GNU Unifont 16.0.04 SIL OFL 1.1）及 `licenses/` 下全部 Go / `golang.org/x` 许可声明；阅读与存储行为较 0.1.23 无功能删减。
+
+---
+
+# Book Reader 0.1.23
 
 ## 数据持久化与错误处理
 
