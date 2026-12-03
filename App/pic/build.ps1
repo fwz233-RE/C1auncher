@@ -30,7 +30,7 @@ try {
     $env:GOARCH = 'amd64'
     Remove-Item Env:GOMIPS -ErrorAction SilentlyContinue
     $env:CGO_ENABLED = '0'
-    go test ./...
+    go test -tags headless ./...
     if ($LASTEXITCODE -ne 0) { throw 'Host tests failed.' }
 
     $env:GOOS = 'linux'
