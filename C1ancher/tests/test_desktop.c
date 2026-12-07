@@ -366,10 +366,14 @@ static void test_power_and_about(const char *path)
     state.page = C1_UI_PAGE_SETTINGS; state.selection = C1_SETTING_NETWORK_TIME;
     state = c1_ui_step(state, C1_UI_EVENT_ENTER, &status).state;
     assert(!state.preferences.network_time && state.preferences.background_checks);
+    state = c1_ui_step(state, C1_UI_EVENT_DOWN, &status).state;
+    assert(state.selection == C1_SETTING_BACKGROUND_CHECKS);
+    state = c1_ui_step(state, C1_UI_EVENT_ENTER, &status).state;
+    assert(!state.preferences.network_time && !state.preferences.background_checks);
     assert(c1_preferences_save(&state.preferences, path));
     c1_preferences loaded;
     assert(c1_preferences_load(&loaded, path));
-    assert(loaded.terminal_enabled && !loaded.network_time && loaded.background_checks);
+    assert(loaded.terminal_enabled && !loaded.network_time && !loaded.background_checks);
     write_text(path, "language=zh\n");
     assert(c1_preferences_load(&loaded, path) && loaded.terminal_enabled && loaded.background_checks);
     state.page = C1_UI_PAGE_SETTINGS; state.selection = C1_SETTING_UPDATE;

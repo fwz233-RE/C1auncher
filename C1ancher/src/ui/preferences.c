@@ -192,6 +192,7 @@ void c1_preferences_cycle(c1_preferences *p, unsigned int index, int direction)
         if (p->utc_offset_minutes < -720) p->utc_offset_minutes = 840;
         break;
     case C1_SETTING_NETWORK_TIME: p->network_time = !p->network_time; break;
+    case C1_SETTING_BACKGROUND_CHECKS: p->background_checks = !p->background_checks; break;
     default: break;
     }
 }

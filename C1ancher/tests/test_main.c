@@ -458,6 +458,24 @@ static void test_ui(void)
         expect(frame_region_equal(desktop, page, x, y, 104U, 16U),
                "all five entries render readable names without directional labels");
     }
+    {
+        uint8_t frame_off[C1_DISPLAY_FRAME_BYTES], frame_default[C1_DISPLAY_FRAME_BYTES],
+                frame_online[C1_DISPLAY_FRAME_BYTES];
+        c1_ui_state qstate = c1_ui_initial_state();
+        c1_ui_status qstatus = status;
+        snprintf(qstatus.daily_quote, sizeof(qstatus.daily_quote), "%s", "私聊小红书LinuxPhone刷机");
+        qstate.preferences.background_checks = true;
+        c1_ui_render(frame_online, &qstate, &qstatus, NULL);
+        qstate.preferences.background_checks = false;
+        c1_ui_render(frame_off, &qstate, &qstatus, NULL);
+        qstatus.daily_quote[0] = '\0';
+        qstate.preferences.background_checks = true;
+        c1_ui_render(frame_default, &qstate, &qstatus, NULL);
+        expect(memcmp(frame_off, frame_default, sizeof(frame_off)) == 0,
+               "disabling online content renders default motto instead of cached quote");
+        expect(memcmp(frame_off, frame_online, sizeof(frame_off)) != 0,
+               "enabling online content renders fetched daily quote");
+    }
     state = c1_ui_step(state, C1_UI_EVENT_SELECT_NEXT, &status).state;
     expect(state.selection == 0U, "expression key is ignored on the desktop");
     state = c1_ui_step(state, C1_UI_EVENT_DOWN, &status).state;

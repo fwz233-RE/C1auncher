@@ -443,7 +443,8 @@ static void merge_update_status(c1_ui_status *status)
                              error, sizeof(error)) == 0) {
         status->update_prepared = update_state.phase == C1_UPDATE_PREPARED;
         status->update_available = status->update_prepared ||
-            (remote_update_available && remote_update_sequence > update_state.sequence);
+            (desktop_preferences.background_checks &&
+             remote_update_available && remote_update_sequence > update_state.sequence);
     }
 }
 
@@ -455,11 +456,16 @@ static bool read_ui_status(c1_ui_status *status)
     merge_service_status(status);
     clock_online = status->wifi_connected && status->wifi_ipv4[0];
     merge_update_status(status);
-    status->new_applications = desktop_new_apps;
-    /* quote_zh is the authoritative original. quote_en remains only as the
-     * legacy protocol/cache slot and must not change the daily quote with UI
-     * language, including when an older cache contains a translation. */
-    snprintf(status->daily_quote, sizeof(status->daily_quote), "%s", desktop_summary.quote_zh);
+    if (desktop_preferences.background_checks) {
+        status->new_applications = desktop_new_apps;
+        /* quote_zh is the authoritative original. quote_en remains only as the
+         * legacy protocol/cache slot and must not change the daily quote with UI
+         * language, including when an older cache contains a translation. */
+        snprintf(status->daily_quote, sizeof(status->daily_quote), "%s", desktop_summary.quote_zh);
+    } else {
+        status->new_applications = 0U;
+        status->daily_quote[0] = '\0';
+    }
     status->time_sync_running = network_clock.state == C1_TIME_RUNNING;
     status->time_sync_ok = network_clock.state == C1_TIME_SYNCED;
     time_t wall = time(NULL);
@@ -2798,8 +2804,13 @@ c1_status c1_linux_ui_run(c1_record_sink sink)
                                 goto done;
                             }
                             if (transition.action == C1_UI_ACTION_WIFI_DISABLE ||
-                                !transition.state.preferences.background_checks)
+                                !transition.state.preferences.background_checks) {
                                 c1_desktop_job_cancel(&desktop_job, now);
+                            } else if (!state.preferences.background_checks &&
+                                       transition.state.preferences.background_checks) {
+                                reload_desktop_summary();
+                                summary_next_at = now;
+                            }
                             if (!states_equal(&state, &transition.state)) {
                                 state = transition.state;
                             }

@@ -102,8 +102,9 @@ static void render_desktop(uint8_t *frame, const c1_ui_state *state, const c1_ui
         if (i == 4 && status->update_available) detail = TR("有系统更新", "New system version");
         text(frame, 280 - c1pkg_text_width(detail), (int)y + 2, detail, 156, !selected);
     }
-    const char *quote = c1_desktop_quote_valid(status->daily_quote) ? status->daily_quote :
-                        TR("Live free or die.", "Live free or die.");
+    const char *quote = (state->preferences.background_checks && c1_desktop_quote_valid(status->daily_quote))
+                        ? status->daily_quote
+                        : TR("Live free or die.", "Live free or die.");
     footer(frame, state->wifi_notice[0] ? state->wifi_notice : quote);
 }
 
@@ -369,8 +370,8 @@ static void render_settings(uint8_t *frame, const c1_ui_state *state, const c1_u
     title(frame, state->selection == C1_SETTING_POWER_MODE ? TR("插电不自动锁屏", "Plugged in: stays awake") :
           status->time_sync_running ? TR("正在校时", "Syncing time") :
           status->time_sync_ok ? TR("时间已同步", "Time synced") : TR("等待联网校时", "Waiting for network time"), NULL);
-    static const char *zh[] = {"界面语言", "电源模式", "锁屏样式", "时区", "联网校时", "锁屏文字", "系统更新", "关于"};
-    static const char *en[] = {"Language", "Power mode", "Lock screen", "Time zone", "Network time", "Lock text", "System update", "About"};
+    static const char *zh[] = {"界面语言", "电源模式", "锁屏样式", "时区", "联网校时", "联网获取内容", "锁屏文字", "系统更新", "关于"};
+    static const char *en[] = {"Language", "Power mode", "Lock screen", "Time zone", "Network time", "Online content", "Lock text", "System update", "About"};
     static const char *modes_zh[] = {"省电", "标准", "性能"};
     static const char *modes_en[] = {"Saving", "Standard", "Performance"};
     const c1_preferences *p = &state->preferences;
@@ -387,6 +388,7 @@ static void render_settings(uint8_t *frame, const c1_ui_state *state, const c1_u
             snprintf(value, sizeof(value), "%s", TR(styles_zh[p->lock_style], styles_en[p->lock_style]));
         } else if (i == C1_SETTING_TIME_ZONE) snprintf(value, sizeof(value), "UTC%c%02d:%02d", p->utc_offset_minutes < 0 ? '-' : '+', abs(p->utc_offset_minutes)/60, abs(p->utc_offset_minutes)%60);
         else if (i == C1_SETTING_NETWORK_TIME) snprintf(value, sizeof(value), "%s", p->network_time ? TR("开启", "On") : TR("关闭", "Off"));
+        else if (i == C1_SETTING_BACKGROUND_CHECKS) snprintf(value, sizeof(value), "%s", p->background_checks ? TR("开启", "On") : TR("关闭", "Off"));
         else if (i == C1_SETTING_LOCK_TEXT) snprintf(value, sizeof(value), "%s", TR("编辑", "Edit"));
         else if (i == C1_SETTING_ABOUT) snprintf(value, sizeof(value), "%s", C1_VERSION);
         else snprintf(value, sizeof(value), "%s", status->update_prepared ? TR("确认更新", "Ready") :
@@ -401,6 +403,7 @@ static void render_settings(uint8_t *frame, const c1_ui_state *state, const c1_u
     static const char *rules_en[] = {"Idle 1m: lock; off 2m later", "Idle 3m: lock; off 5m later", "Idle 5m: lock/sleep; never off"};
     footer(frame, state->wifi_notice[0] ? state->wifi_notice :
         state->selection == C1_SETTING_POWER_MODE ? TR(rules_zh[mode], rules_en[mode]) :
+        state->selection == C1_SETTING_BACKGROUND_CHECKS ? TR("关闭后不联网扫描 显示默认标语", "Off: no online feed, default motto") :
         state->selection == C1_SETTING_ABOUT ? TR("确认查看系统版本", "OK: system version") :
         state->selection == C1_SETTING_UPDATE ? TR("确认检查/更新  返回退出", "OK: check / update  Back: exit") :
         TR("上下选择  左右修改  Home 返回", "Up/down: row  Left/right: change"));
